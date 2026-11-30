@@ -1,0 +1,401 @@
+require "spec"
+require "../src/garnet-ui"
+require "garnet-text-harfbuzz"
+require "harfbuzz/testing"
+
+alias U = Garnet::UI
+alias L = Garnet::Layout
+
+private def ui_fixture
+  root = U::Widgets.panel(U::Style.new(layout: L::Style.new(padding: 10_f32, gap: 5_f32)))
+  button = U::Widgets.button(style: U::Style.new(layout: L::Style.new(width: L::Length.points(80), height: L::Length.points(30))))
+  root << button
+  {U::Root.new(root), root, button, U::Router.new}
+end
+
+it "materializes layout without overwriting authored transforms and retains prior frames" do
+  ui, root, button, router = ui_fixture
+  button << Garnet::Scene::Components::Transform.new(x: 3_f32)
+  first = ui.layout(200_f32, 100_f32)
+  first.box(button).x.should eq(10)
+  button[Garnet::Scene::Components::Transform].x.should eq(3)
+  router.present(first)
+  hits = 0
+  button[U::Interactive].state.on(:click) { |_event| hits += 1 }
+  router.move(14_f32, 12_f32)
+  router.down
+  router.up
+  hits.should eq(1)
+  first.box(button).width.should eq(80)
+  ui.close
+  router.close
+end
+
+it "routes capture target bubble with stable listener views and cancellation" do
+  ui, root, button, router = ui_fixture
+  root << U::Interactive.new(U::Interaction.new(focusable: false))
+  order = [] of String
+  root[U::Interactive].state.on(:click, capture: true) { |_e| order << "capture" }
+  late = button[U::Interactive].state.on(:click) { |_e| order << "removed" }
+  button[U::Interactive].state.on(:pointer_down) { |_e| late.close }
+  button[U::Interactive].state.on(:click) do |_e|
+    order << "target"
+    root[U::Interactive].state.on(:click) { |_e| order << "new" }
+  end
+  root[U::Interactive].state.on(:click) { |_e| order << "bubble" }
+  router.present(ui.layout(200_f32, 100_f32))
+  router.move(15_f32, 15_f32)
+  router.down
+  router.up
+  order.should eq(["capture", "target", "bubble"])
+end
+
+it "requires matching eligible down/up and cancels destroyed or detached owners" do
+  ui, root, button, router = ui_fixture
+  count = 0
+  subscription = button[U::Interactive].state.on(:click) { |_e| count += 1 }
+  router.present(ui.layout(200_f32, 100_f32))
+  router.move(15_f32, 15_f32)
+  router.down
+  router.move(150_f32, 70_f32)
+  router.up
+  count.should eq(0)
+  router.move(15_f32, 15_f32)
+  router.down
+  root.delete(button)
+  router.up
+  count.should eq(0)
+  subscription.active?.should be_false
+  button[U::Interactive].state.pressed.get.should be_false
+end
+
+it "focuses buttons by keyboard and honors disabled ancestors and focus loss" do
+  ui, root, button, router = ui_fixture
+  count = 0
+  button[U::Interactive].state.on(:click) { |_e| count += 1 }
+  router.present(ui.layout(200_f32, 100_f32))
+  router.tab
+  button[U::Interactive].state.focused.get.should be_true
+  router.activate
+  count.should eq(1)
+  root << U::Style.new(enabled: false)
+  router.activate
+  count.should eq(1)
+  router.blur
+  button[U::Interactive].state.focused.get.should be_false
+end
+
+it "uses presented geometry for hit tests and clips against transformed ancestors" do
+  ui, root, button, router = ui_fixture
+  root << U::Style.new(layout: L::Style.new(width: L::Length.points(40), height: L::Length.points(40)), clip: true)
+  root << Garnet::Scene::Components::Transform.new(x: 20_f32)
+  count = 0
+  button[U::Interactive].state.on(:click) { |_e| count += 1 }
+  router.present(ui.layout(200_f32, 100_f32))
+  router.move(80_f32, 15_f32)
+  router.down
+  router.up
+  count.should eq(0)
+  root << Garnet::Scene::Components::Transform.new(x: 100_f32)
+  router.move(25_f32, 15_f32)
+  router.down
+  router.up
+  count.should eq(1) # old presented placement remains authoritative
+end
+
+it "stops ancestor propagation while preserving remaining target listeners" do
+  ui, root, button, router = ui_fixture
+  root << U::Interactive.new(U::Interaction.new(focusable: false))
+  order = [] of Int32
+  button[U::Interactive].state.on(:click) { |event| order << 1; event.stop_propagation }
+  button[U::Interactive].state.on(:click) { |_event| order << 2 }
+  root[U::Interactive].state.on(:click) { |_event| order << 3 }
+  router.present(ui.layout(200_f32, 100_f32))
+  router.tab
+  router.activate
+  order.should eq([1, 2])
+end
+
+it "allows generated clips to be toggled and restores hover after enabling" do
+  ui, root, button, router = ui_fixture
+  root << U::Style.new(clip: true)
+  router.present(ui.layout(200_f32, 100_f32))
+  router.move(15_f32, 15_f32)
+  button[U::Interactive].state.hovered.get.should be_true
+  root << U::Style.new(enabled: false)
+  router.activate
+  button[U::Interactive].state.hovered.get.should be_false
+  root << U::Style.new
+  router.present(ui.layout(200_f32, 100_f32))
+  button[U::Interactive].state.hovered.get.should be_true
+end
+
+it "rejects input outside the presented viewport even when a child overflows" do
+  root = U::Widgets.panel
+  button = U::Widgets.button(style: U::Style.new(layout: L::Style.new(width: L::Length.points(20), height: L::Length.points(20), x: 60_f32, absolute: true)))
+  root << button
+  ui = U::Root.new(root)
+  router = U::Router.new
+  count = 0
+  button[U::Interactive].state.on(:click) { |_e| count += 1 }
+  router.present(ui.layout(50_f32, 50_f32))
+  router.move(65_f32, 5_f32)
+  router.down
+  router.up
+  count.should eq(0)
+end
+
+it "supports prevented default clicks and deferred structural changes" do
+  ui, root, button, router = ui_fixture
+  state = button[U::Interactive].state
+  count = 0
+  subscription = state.on(:pointer_down) { |event| event.prevent_default }
+  state.on(:click) { |event| count += 1; event.defer { root.delete(button); nil } }
+  router.present(ui.layout(200_f32, 100_f32))
+  router.move(15_f32, 15_f32)
+  router.down
+  router.up
+  count.should eq(0)
+  subscription.close
+  router.down
+  router.up
+  count.should eq(1)
+  root.children.empty?.should be_true
+  state.closed?.should be_true
+end
+
+it "matches scene stacking order and changes it only when a new frame is presented" do
+  root = U::Widgets.panel
+  style = U::Style.new(layout: L::Style.new(width: L::Length.points(30), height: L::Length.points(30), absolute: true))
+  first, second = U::Widgets.button(style: style), U::Widgets.button(style: style)
+  root << first
+  root << second
+  ui = U::Root.new(root)
+  router = U::Router.new
+  order = [] of Int32
+  first[U::Interactive].state.on(:click) { |_e| order << 1 }
+  second[U::Interactive].state.on(:click) { |_e| order << 2 }
+  router.present(ui.layout(50_f32, 50_f32))
+  router.move(5_f32, 5_f32)
+  second << Garnet::Scene::Components::Z.new(10_f32)
+  router.down
+  router.up
+  router.present(ui.layout(50_f32, 50_f32))
+  router.down
+  router.up
+  order.should eq([2, 1])
+end
+
+it "cancels handler ownership when closed before the first layout" do
+  ui, _root, button, _router = ui_fixture
+  subscription = button[U::Interactive].state.on(:click) { |_event| }
+  ui.close
+  subscription.active?.should be_false
+end
+
+it "cancels stale capture after reparenting without discarding a live widget's handlers" do
+  root = U::Widgets.panel
+  style = U::Style.new(layout: L::Style.new(height: L::Length.points(40)))
+  first, second = U::Widgets.panel(style), U::Widgets.panel(style)
+  button = U::Widgets.button(style: U::Style.new(layout: L::Style.new(width: L::Length.points(20), height: L::Length.points(20))))
+  root << first
+  root << second
+  first << button
+  ui, router = U::Root.new(root), U::Router.new
+  count = 0
+  state = button[U::Interactive].state
+  subscription = state.on(:click) { |_event| count += 1 }
+  router.present(ui.layout(100_f32, 100_f32))
+  router.move(5_f32, 5_f32)
+  router.down
+  first.delete(button)
+  second << button
+  router.move(5_f32, 5_f32)
+  subscription.active?.should be_true
+  state.pressed.get.should be_false
+  router.present(ui.layout(100_f32, 100_f32))
+  router.tab
+  router.activate
+  count.should eq(1)
+end
+
+it "scrolls clipped children and hit tests against the frame actually presented" do
+  body = U::Widgets.panel
+  scroll = U::Widgets.scroll_view(layout: L::Style.new(width: L::Length.points(100), height: L::Length.points(40)))
+  body << scroll
+  buttons = Array(Garnet::Entity).new(3) do
+    button = U::Widgets.button(style: U::Style.new(layout: L::Style.new(height: L::Length.points(30), shrink: 0_f32)))
+    scroll << button
+    button
+  end
+  root = U::Root.new(body)
+  router = U::Router.new
+  clicked = [] of Int32
+  buttons.each_with_index do |button, index|
+    button[U::Interactive].state.on(:click) { |_event| clicked << index }
+  end
+  first = root.layout(120_f32, 100_f32)
+  first.scroll_limit(scroll).should eq(50_f32)
+  router.present(first)
+  router.wheel(10_f32, 10_f32, 999_f32).should eq(50_f32)
+  router.move(10_f32, 15_f32)
+  router.down
+  router.up
+  clicked.should eq([0])
+  router.present(root.layout(120_f32, 100_f32))
+  router.down
+  router.up
+  clicked.should eq([0, 2])
+  router.wheel(10_f32, 45_f32, -30_f32).should eq(0_f32)
+  router.wheel(10_f32, 10_f32, -30_f32).should eq(-30_f32)
+  router.close
+  root.close
+end
+
+it "passes unused wheel distance to its enclosing scroll view and clamps on resize" do
+  outer = U::Widgets.scroll_view
+  inner = U::Widgets.scroll_view(layout: L::Style.new(height: L::Length.points(40), shrink: 0_f32))
+  outer << inner
+  inner << U::Widgets.panel(U::Style.new(layout: L::Style.new(height: L::Length.points(60), shrink: 0_f32)))
+  outer << U::Widgets.panel(U::Style.new(layout: L::Style.new(height: L::Length.points(70), shrink: 0_f32)))
+
+  root = U::Root.new(outer)
+  router = U::Router.new
+  begin
+    frame = root.layout(100_f32, 60_f32)
+    frame.scroll_limit(inner).should eq(20_f32)
+    frame.scroll_limit(outer).should eq(50_f32)
+    router.present(frame)
+    router.wheel(10_f32, 10_f32, 35_f32).should eq(35_f32)
+    inner[U::Scroll].position.offset.should eq(20_f32)
+    outer[U::Scroll].position.offset.should eq(15_f32)
+    resized = root.layout(100_f32, 120_f32)
+    resized.scroll_limit(outer).should eq(0_f32)
+    outer[U::Scroll].position.offset.should eq(0_f32)
+  ensure
+    router.close
+    root.close
+  end
+end
+
+it "closes interaction state when its World entity is destroyed and the UI republishes" do
+  ui, root, button, router = ui_fixture
+  world = Garnet::World.new
+  world.adopt(root)
+  router.present(ui.layout(200_f32, 100_f32))
+  state = button[U::Interactive].state
+
+  button.kill!
+  router.present(ui.layout(200_f32, 100_f32))
+  state.closed?.should be_true
+ensure
+  ui.try &.close
+  router.try &.close
+end
+
+describe U::TextBuffer do
+  it "moves and deletes whole Unicode graphemes and replaces an extended selection" do
+    text = U::TextBuffer.new("Ame\u0301🐝")
+    text.command(:backspace)
+    text.text.should eq("Ame\u0301")
+    text.command(:left, extend_selection: true)
+    text.selection.should eq(2...5)
+    text.commit("é")
+    text.text.should eq("Amé")
+    text.cursor.should eq(4)
+  end
+
+  it "keeps preedit separate and restores the old selection on cancel" do
+    text = U::TextBuffer.new("fruit")
+    text.select(1, 3)
+    text.preedit("仮")
+    text.text.should eq("fruit")
+    text.display.should eq("f仮it")
+    text.cancel_composition
+    text.selection.should eq(1...3)
+    text.preedit("漢")
+    text.commit("漢字")
+    text.text.should eq("f漢字it")
+    text.cursor.should eq(7)
+  end
+end
+
+it "routes committed text and edit commands to the focused field" do
+  root = U::Widgets.panel
+  field = U::Widgets.text_field(U::TextField.new("a", Garnet::Text::FontFamily.new([Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS)).as(Garnet::Text::Font)])))
+  root << field
+  ui = U::Root.new(root)
+  router = U::Router.new
+  router.present(ui.layout(200_f32, 100_f32))
+  router.tab
+  router.text_input("é").should be_true
+  state = field[U::Editable].field.buffer
+  state.text.should eq("aé")
+  router.text_command(:backspace).should be_true
+  state.text.should eq("a")
+  router.text_preedit("仮").should be_true
+  router.blur
+  state.display.should eq("a")
+  router.text_input("z").should be_false
+ensure
+  router.try &.close
+  ui.try &.close
+end
+
+it "selects text through the transformed geometry of the presented field" do
+  font = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))
+  family = Garnet::Text::FontFamily.new([font.as(Garnet::Text::Font)])
+  root = U::Widgets.panel
+  field = U::Widgets.text_field(U::TextField.new("sand", family))
+  field << Garnet::Scene::Components::Transform.new(x: 30_f32)
+  root << field
+  ui = U::Root.new(root)
+  router = U::Router.new
+  router.present(ui.layout(200_f32, 100_f32))
+
+  router.move(36_f32, 13_f32)
+  router.down
+  router.move(150_f32, 13_f32)
+  router.up
+  field[U::Editable].field.buffer.selection.should eq(0...4)
+  router.text_input("clay")
+  field[U::Editable].field.buffer.text.should eq("clay")
+ensure
+  router.try &.close
+  ui.try &.close
+end
+
+it "routes the primary touch and cancels capture without clicking" do
+  ui, _root, button, router = ui_fixture
+  calls = [] of Tuple(U::EventKind, UInt64?)
+  button[U::Interactive].state.on(:pointer_cancel) { |event| calls << {event.kind, event.pointer_id} }
+  button[U::Interactive].state.on(:click) { |event| calls << {event.kind, event.pointer_id} }
+  router.present(ui.layout(200_f32, 100_f32))
+  router.touch(8_u64, :begin, 15_f32, 15_f32).should be_true
+  router.touch(9_u64, :begin, 20_f32, 15_f32).should be_false
+  router.touch(8_u64, :cancel, 15_f32, 15_f32).should be_true
+  button[U::Interactive].state.pressed.get.should be_false
+  router.touch(9_u64, :begin, 15_f32, 15_f32).should be_true
+  router.touch(9_u64, :end, 15_f32, 15_f32).should be_true
+  calls.should eq([{U::EventKind::PointerCancel, 8_u64}, {U::EventKind::Click, 9_u64}])
+ensure
+  router.try &.close
+  ui.try &.close
+end
+
+it "moves focus spatially and exposes semantic roles from the presented layout" do
+  ui, root, top, router = ui_fixture
+  next_button = U::Widgets.button(style: top[U::Style])
+  next_button << U::Semantics.new(:button, label: "Next")
+  root << next_button
+  frame = ui.layout(200_f32, 100_f32)
+  router.present(frame)
+  router.tab
+  top[U::Interactive].state.focused.get.should be_true
+  router.navigate(:down).should be_true
+  next_button[U::Interactive].state.focused.get.should be_true
+  frame.accessibility.find { |node| node.label == "Next" }.not_nil!.role.should eq(U::Role::Button)
+ensure
+  router.try &.close
+  ui.try &.close
+end

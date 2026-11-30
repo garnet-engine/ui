@@ -1,0 +1,35 @@
+name: garnet-ui
+version: 0.1.0
+crystal: ">= 1.19.1"
+license: MIT
+description: Code-first scene/ECS flexbox UI and input routing
+dependencies:
+  garnet-input:
+    path: ../input
+  garnet-layout:
+    path: ../layout
+  garnet-localization:
+    path: ../localization
+  garnet-scene:
+    path: ../scene
+  garnet-vector:
+    path: ../vector
+  garnet-text-layout:
+    path: ../text-layout
+  unibreak:
+    path: ../unibreak.cr
+  garnet-signals:
+    path: ../signals
+  garnet-animation:
+    path: ../animation
+development_dependencies:
+  garnet-ui-glfw:
+    path: ../ui-glfw
+  garnet-text-harfbuzz:
+    path: ../text-harfbuzz
+  harfbuzz:
+    path: ../harfbuzz.cr
+  garnet-renderer-gl:
+    path: ../renderer-gl
+  garnet-platform-glfw:
+    path: ../platform-glfw

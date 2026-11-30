@@ -1,0 +1,189 @@
+module Garnet::UI
+  enum AnchorSide
+    Top
+    Right
+    Bottom
+    Left
+  end
+
+  enum AnchorAlign
+    Start
+    Center
+    End
+  end
+
+  struct Anchor < Garnet::Component
+    getter target : Entity, gap : Float32, side : AnchorSide, align : AnchorAlign
+
+    def initialize(@target, @gap = 4_f32, @side = AnchorSide::Bottom, @align = AnchorAlign::Start)
+      raise ArgumentError.new("Anchor gap must be finite and nonnegative") unless gap.finite? && gap >= 0
+    end
+
+    protected def place(target : Layout::Rect, box : Layout::Rect, width : Float32, height : Float32) : Layout::Rect
+      if side.top? || side.bottom?
+        x = aligned(target.x, target.width, box.width)
+        before = target.y - gap - box.height
+        after = target.y + target.height + gap
+        y = choose(before, after, box.height, height, side.top?)
+      else
+        y = aligned(target.y, target.height, box.height)
+        before = target.x - gap - box.width
+        after = target.x + target.width + gap
+        x = choose(before, after, box.width, width, side.left?)
+      end
+      Layout::Rect.new(x.clamp(0_f32, {width - box.width, 0_f32}.max),
+        y.clamp(0_f32, {height - box.height, 0_f32}.max), box.width, box.height)
+    end
+
+    private def aligned(start, span, size) : Float32
+      case align
+      in .start?  then start
+      in .center? then start + (span - size) / 2
+      in .end?    then start + span - size
+      end
+    end
+
+    private def choose(before, after, length, span, prefer_before) : Float32
+      if prefer_before
+        before < 0 && after + length <= span ? after : before
+      else
+        after + length > span && before >= 0 ? before : after
+      end
+    end
+  end
+
+  struct Dismissible < Garnet::Component
+    getter? outside : Bool
+    @close : Proc(Nil)
+
+    def initialize(@outside = true, &@close : ->)
+    end
+
+    def dismiss : Nil
+      @close.call
+    end
+  end
+
+  private struct CenterOverlay < Garnet::Component
+    getter backdrop : Garnet::Color?
+
+    def initialize(@backdrop)
+    end
+  end
+
+  private struct NoticeOverlay < Garnet::Component
+  end
+
+  module Widgets
+    def self.portal(root : Entity, node : Entity, shown : Signals::Readable(Bool)) : Entity
+      style = node[Style]
+      node << style.with_layout(style.layout.as_absolute)
+      node << Scene::Components::Z.new(-1_f32)
+      scope = node[Retained]?.try(&.scope) || Scope.new
+      node << Retained.new(scope) unless node[Retained]?
+      scope.bind(shown) { |visible| node << node[Style].with_display(visible) }
+      root << node
+      node
+    end
+
+    def self.popover(root : Entity, anchor : Entity, shown : Signals::State(Bool), width : Float32, height : Float32,
+                     *, modal = false, gap = 4_f32, side : AnchorSide = AnchorSide::Bottom, align : AnchorAlign = AnchorAlign::Start) : Entity
+      node = popover(anchor, width, height, modal: modal, gap: gap, side: side, align: align)
+      node << Dismissible.new { shown.set(false); nil }
+      portal(root, node, shown)
+    end
+
+    def self.dialog(root : Entity, shown : Signals::State(Bool), width : Float32, height : Float32,
+                    *, label : String, alert = false, dismiss_outside = !alert,
+                    backdrop : Garnet::Color? = Garnet::Color.new(0_f32, 0_f32, 0_f32, 0.40_f32)) : Entity
+      layout = Layout::Style.new(width: Layout::Length.points(width), height: Layout::Length.points(height), absolute: true)
+      node = panel(Style.new(layout: layout))
+      node << CenterOverlay.new(backdrop)
+      node << Modal.new
+      node << Semantics.new(alert ? Role::AlertDialog : Role::Dialog, label)
+      node << BoxStyle.new(fill: :surface, radius: 8_f32)
+      node << Dismissible.new(dismiss_outside) { shown.set(false); nil }
+      portal(root, node, shown)
+    end
+
+    def self.popover(anchor : Entity, width : Float32, height : Float32, *, modal = false, gap = 4_f32,
+                     side : AnchorSide = AnchorSide::Bottom, align : AnchorAlign = AnchorAlign::Start) : Entity
+      layout = Layout::Style.new(width: Layout::Length.points(width), height: Layout::Length.points(height), absolute: true)
+      node = panel(Style.new(layout: layout))
+      node << Anchor.new(anchor, gap, side, align)
+      node << Scene::Components::Z.new(-1_f32)
+      node << Modal.new if modal
+      node
+    end
+  end
+
+  class Root
+    # Root-level portals use the same solved layout and transforms as routing.
+    private def place_overlays(boxes : Hash(Entity, Layout::Rect), width : Float32, height : Float32) : Set(Entity)
+      hidden = Set(Entity).new
+      notice_bottom = height - 8_f32
+      boxes.to_a.reverse_each do |node, box|
+        if node[NoticeOverlay]?
+          boxes[node] = Layout::Rect.new({0_f32, width - box.width - 8_f32}.max,
+            {0_f32, notice_bottom - box.height}.max, box.width, box.height)
+          notice_bottom -= box.height + 6_f32
+        elsif node[CenterOverlay]?
+          boxes[node] = Layout::Rect.new({0_f32, (width - box.width)/2}.max,
+            {0_f32, (height - box.height)/2}.max, box.width, box.height)
+        end
+      end
+      overlays = boxes.keys.select { |node| node[Anchor]? }
+      return hidden if overlays.empty?
+      parents = {} of Entity => Entity
+      boxes.each_key do |node|
+        node.children.each { |child| parents[child] = node if boxes.has_key?(child) }
+      end
+      overlays.each do |node|
+        unless parents[node]?.same?(entity) && node[Style].layout.absolute?
+          raise ArgumentError.new("An anchored overlay must be an absolute child of the UI root")
+        end
+      end
+
+      matrices = {entity => Garnet::Math::Mat4.identity}
+      resolving = Set(Entity).new
+      pose = uninitialized Proc(Entity, Garnet::Math::Mat4)
+      pose = ->(node : Entity) do
+        return matrices[node] if matrices.has_key?(node)
+        raise ArgumentError.new("UI anchor dependency cycle") unless resolving.add?(node)
+        parent = parents[node]
+        box = boxes[node]
+        if anchor = node[Anchor]?
+          if target_box = boxes[anchor.target]?
+            target = pose.call(anchor.target)
+            corners = {target.transform(0_f32, 0_f32), target.transform(target_box.width, 0_f32),
+                       target.transform(0_f32, target_box.height), target.transform(target_box.width, target_box.height)}
+            left, right = corners.map(&.[0]).minmax
+            top, bottom = corners.map(&.[1]).minmax
+            bounds = Layout::Rect.new(left, top, right - left, bottom - top)
+            box = anchor.place(bounds, box, width, height)
+            boxes[node] = box
+            hidden.add(node) if hidden.includes?(anchor.target) || !anchor.target[Style].visible? || !anchor.target[Style].layout.display?
+          else
+            hidden.add(node)
+          end
+        end
+        offset = parent[Scroll]?.try { |scroll| scroll.position.offset.clamp(0_f32, scroll_extent(parent, boxes)) } || 0_f32
+        local = Garnet::Math::Mat4.identity.translate(box.x, box.y - offset)
+        local *= node[Scene::Components::Affine]?.try(&.matrix) || Garnet::Math::Mat4.identity
+        local *= node[Scene::Components::Transform]?.try(&.matrix) || Garnet::Math::Mat4.identity
+        resolving.delete(node)
+        matrices[node] = pose.call(parent) * local
+      end
+      overlays.each { |node| pose.call(node) }
+      hidden
+    end
+
+    private def scroll_extent(node : Entity, boxes : Hash(Entity, Layout::Rect)) : Float32
+      bottom = node.children.max_of? do |child|
+        box = boxes[child]?
+        box ? box.y + box.height : 0_f32
+      end || 0_f32
+      {bottom - boxes[node].height, 0_f32}.max
+    end
+  end
+end

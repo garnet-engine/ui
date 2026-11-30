@@ -1,0 +1,874 @@
+module Garnet::UI
+  enum EventKind
+    HoverEnter
+    HoverLeave
+    PointerMove
+    PointerDown
+    PointerUp
+    PointerCancel
+    Click
+    ContextMenu
+    Focus
+    Blur
+  end
+  enum CursorShape
+    Arrow
+    Hand
+    Text
+    Crosshair
+    ResizeHorizontal
+    ResizeVertical
+    Move
+    Forbidden
+  end
+
+  struct CursorHint < Garnet::Component
+    getter hover : CursorShape?, drag : CursorShape?
+
+    def initialize(@hover = nil, @drag = nil)
+    end
+  end
+
+  enum TouchPhase
+    Begin
+    Move
+    End
+    Cancel
+  end
+
+  enum FocusDirection
+    Left
+    Right
+    Up
+    Down
+  end
+  enum Phase
+    Capture
+    Target
+    Bubble
+  end
+
+  # Represents one routed UI event during capture, target, or bubble dispatch.
+  #
+  # The target remains fixed while `#current_target` changes through the route.
+  # Use `#defer` for follow-up work that must run after dispatch, and
+  # `#world` to reach the game:
+  #
+  # ```
+  # button[UI::Interactive].state.on(:click) { |event| event.world.emit(Restart.new) }
+  # ```
+  class Event
+    getter kind : EventKind, target : Entity, x : Float32, y : Float32
+    getter pointer_id : UInt64?
+    getter local_position : Tuple(Float32, Float32)?
+    getter target_width : Float32
+    property current_target : Entity
+    property phase : Phase = Phase::Target
+    getter? stopped = false
+    getter? immediate_stopped = false
+    getter? default_prevented = false
+    @active = true
+
+    def initialize(@kind, @target, @x, @y, @deferred : Array(Proc(Nil)), @pointer_id = nil,
+                   @local_position = nil, @target_width = 0_f32, @world : World? = nil)
+      @current_target = target
+    end
+
+    # The world the UI runs in: the router's (`UI::Plugin` sets it) or else
+    # the target entity's. Raises `UI::Error` for a detached UI routed
+    # without one.
+    def world : World
+      world? || raise Error.new("This UI event has no World; run the UI with UI::Plugin or set Router#world")
+    end
+
+    # The world the UI runs in, or `nil`. See `#world`.
+    def world? : World?
+      @world || @target.world
+    end
+
+    # Stops traversal to further targets after listeners on the current target finish.
+    def stop_propagation
+      raise Error.new("Event dispatch has ended") unless @active
+      @stopped = true
+    end
+
+    # Suppresses the router's default action for this dispatch when one exists.
+    def prevent_default
+      raise Error.new("Event dispatch has ended") unless @active
+      @default_prevented = true
+    end
+
+    # Stops further listeners and traversal for this dispatch.
+    def stop_immediate_propagation
+      stop_propagation
+      @immediate_stopped = true
+    end
+
+    # Queues the block to run after the router finishes dispatching input.
+    def defer(&block : -> Nil)
+      raise Error.new("Event dispatch has ended") unless @active
+      @deferred << block
+    end
+
+    protected def finish
+      @active = false
+    end
+  end
+
+  # Holds a registered event listener until it is closed or its interaction closes.
+  class Subscription
+    getter kind : EventKind
+    getter? capture : Bool
+    @callback : Proc(Event, Nil)?
+
+    def initialize(@kind, @capture, @callback)
+    end
+
+    # Reports whether a callback is still attached.
+    def active? : Bool
+      !@callback.nil?
+    end
+
+    # Detaches the callback so subsequent dispatches skip it. Repeated calls
+    # have no effect.
+    def close : Nil
+      @callback = nil
+    end
+
+    # Reports whether `#close` has run.
+    def closed? : Bool
+      @callback.nil?
+    end
+
+    # Older name for `#close`.
+    @[Deprecated("Use `#close`")]
+    def cancel : Nil
+      close
+    end
+
+    protected def call(event : Event)
+      @callback.try(&.call(event))
+    end
+  end
+
+  # Holds a node's observable pointer and keyboard state and event listeners.
+  class Interaction
+    getter hovered : Signals::State(Bool) = Signals::State.new(false)
+    getter pressed : Signals::State(Bool) = Signals::State.new(false)
+    getter focused : Signals::State(Bool) = Signals::State.new(false)
+    getter? focusable : Bool
+    getter? closed = false
+    @listeners = [] of Subscription
+
+    def initialize(@focusable = true)
+    end
+
+    # Emits *event* into the UI's world (`Event#world`) on every click, and
+    # returns the listener's handle.
+    #
+    # ```
+    # restart[UI::Interactive].state.on_click_emit(Restart.new)
+    # ```
+    def on_click_emit(event : T) : Subscription forall T
+      on(EventKind::Click) { |click| click.world.emit(event) }
+    end
+
+    # Registers a listener for events of *kind* and returns its handle; close
+    # the handle to detach the listener.
+    #
+    # With *capture*, the listener participates in the capture phase. The default
+    # participates at the target or during bubbling.
+    def on(kind : EventKind, capture = false, &block : Event -> Nil) : Subscription
+      raise ClosedError.new("Interaction is closed") if closed?
+      subscription = Subscription.new(kind, capture, block)
+      @listeners.reject! { |listener| !listener.active? }
+      @listeners << subscription
+      subscription
+    end
+
+    protected def listeners : Array(Subscription)
+      @listeners.dup
+    end
+
+    protected def reset
+      Signals.batch do
+        hovered.set(false)
+        pressed.set(false)
+        focused.set(false)
+      end
+    end
+
+    # Cancels registered callbacks and resets pointer and focus state.
+    def close
+      return if closed?
+      @closed = true
+      @listeners.each(&.close)
+      @listeners.clear
+      reset
+    end
+  end
+
+  # Routes pointer, touch, keyboard, and focus events against the presented UI frame.
+  #
+  # Present the frame that is currently visible. Pass pointer coordinates in that
+  # frame's layout units. Route host input on the UI owner and use `Event#defer`
+  # to schedule operations that would otherwise reenter the router.
+  class Router
+    @frame : Frame?
+    @hover = [] of Entity
+    @pressed : Region?
+    @focused : Region?
+    @modal_history = [] of Tuple(Entity, Entity?)
+    @known = [] of Interaction
+    @x = 0_f32
+    @y = 0_f32
+    @pointer_known = false
+    @touch_id : UInt64?
+    @closed = false
+    @dispatching = false
+    @deferred = [] of Proc(Nil)
+
+    # The world that handlers reach through `Event#world`. `UI::Plugin` sets it.
+    property world : World? = nil
+
+    def initialize(@on_error : Proc(Exception, Nil)? = nil)
+    end
+
+    # Resolves the active drag or hover cursor hint, defaulting to `CursorShape::Arrow`.
+    def cursor : CursorShape
+      if pressed = @pressed
+        pressed.path.reverse_each do |entity|
+          if shape = entity[CursorHint]?.try(&.drag)
+            return shape
+          end
+        end
+      end
+      @hover.reverse_each do |entity|
+        if shape = entity[CursorHint]?.try(&.hover)
+          return shape
+        end
+      end
+      CursorShape::Arrow
+    end
+
+    # Reports whether a valid editable control currently has focus.
+    def editing_text? : Bool
+      !!@focused.try { |target| valid?(target) && (target.entity[Editable]? || target.entity[TextInputHost]?) }
+    end
+
+    # Programmatically focuses *entity* when it is present and focusable in the current frame.
+    def focus_entity(entity : Entity) : Bool
+      focused_ok = false
+      process do
+        prune
+        if frame = @frame
+          if target = frame.entries.find { |region| region.entity.same?(entity) && frame.valid?(region) && region.interaction.not_nil!.focusable? }
+            focus(target)
+            focused_ok = true
+          end
+        end
+      end
+      focused_ok
+    end
+
+    # Reports whether a valid control currently has keyboard focus.
+    def focused? : Bool
+      !!@focused.try { |target| valid?(target) }
+    end
+
+    # Reports whether text editing or an active modal claims keyboard input.
+    def captures_keyboard? : Bool
+      editing_text? || modal?
+    end
+
+    # Reports whether the presented frame has an open modal (`Modal`).
+    def modal? : Bool
+      !!@frame.try(&.modal)
+    end
+
+    # Installs *frame* for hit testing and reconciles focus, modality, and removed interactions.
+    def present(frame : Frame)
+      process do
+        interactions = frame.entries.compact_map(&.interaction)
+        (@known - interactions).each &.close
+        @known = interactions
+        previous_modal = @frame.try(&.modal)
+        next_modal = frame.modal
+        restore = nil.as(Entity?)
+        unless previous_modal.same?(next_modal)
+          if next_modal && !@modal_history.any? { |entry| entry[0].same?(next_modal) }
+            @modal_history << {next_modal, @focused.try(&.entity)}
+          else
+            until @modal_history.empty? || @modal_history.last[0].same?(next_modal)
+              restore = @modal_history.pop[1]
+            end
+          end
+        end
+        @frame = frame
+        @focused = updated_region(frame, @focused)
+        @pressed = updated_region(frame, @pressed)
+        prune
+        if restore
+          target = frame.entries.find { |region| region.entity.same?(restore) && frame.valid?(region) }
+          focus(target) if target
+        elsif next_modal && !previous_modal.same?(next_modal)
+          target = frame.entries.find { |region| frame.valid?(region) && region.interaction.not_nil!.focusable? }
+          focus(target) if target
+        end
+        update_hover if @pointer_known
+      end
+    end
+
+    # Updates the pointer position and dispatches movement and hover transitions.
+    def move(x : Float32, y : Float32)
+      raise ArgumentError.new("Pointer coordinates must be finite") unless x.finite? && y.finite?
+      process do
+        @x, @y = x, y
+        @pointer_known = true
+        prune
+        update_hover
+        if target = @pressed || @frame.try(&.hit(x, y))
+          emit(EventKind::PointerMove, target)
+          if @pressed && valid?(target) && (point = target.local(x, y))
+            target.text_field.try &.select(point[0], point[1], extend_selection: true)
+          end
+        end
+      end
+    end
+
+    # Presses at the last pointer position and starts pointer capture when allowed.
+    def down
+      process do
+        prune
+        if @pointer_known && (overlay = @frame.try(&.dismissible)) &&
+           !overlay.contains?(@x, @y) && (dismiss = overlay.entity[Dismissible]?) && dismiss.outside?
+          @deferred << -> { dismiss.dismiss }
+          next
+        end
+        if target = @pointer_known ? @frame.try(&.hit(@x, @y)) : nil
+          @pressed.try { |old| old.interaction.not_nil!.pressed.set(false) }
+          @pressed = target
+          target.interaction.not_nil!.pressed.set(true)
+          event = emit(EventKind::PointerDown, target)
+          if event.default_prevented?
+            target.interaction.not_nil!.pressed.set(false)
+            @pressed = nil
+          elsif valid?(target) && target.interaction.not_nil!.focusable?
+            focus(target)
+            if valid?(target) && (point = target.local(@x, @y))
+              target.text_field.try &.select(point[0], point[1])
+            end
+          end
+        end
+      end
+    end
+
+    # Returns the vertical distance consumed by nested scroll views or custom wheel handlers.
+    def wheel(x : Float32, y : Float32, delta_y : Float32, delta_x : Float32 = 0_f32) : Float32
+      unless x.finite? && y.finite? && delta_y.finite? && delta_x.finite?
+        raise ArgumentError.new("Wheel coordinates and delta must be finite")
+      end
+      remaining = delta_y
+      remaining_x = delta_x
+      consumed = 0_f32
+      process do
+        if frame = @frame
+          frame.scroll_path(x, y).reverse_each do |entity|
+            break if remaining == 0 && remaining_x == 0
+            if custom = entity[WheelHandler]?
+              cx, cy = custom.handler.call(x, y, remaining_x, remaining)
+              remaining_x -= cx
+              remaining -= cy
+              consumed += cy
+              next
+            end
+            next if remaining == 0
+            next unless scroll = entity[Scroll]?
+            from = scroll.position.offset.clamp(0_f32, frame.scroll_limit(entity))
+            to = (from.to_f64 + remaining).clamp(0.0, frame.scroll_limit(entity).to_f64).to_f32
+            scroll.position.offset = to
+            remaining -= to - from
+            consumed += to - from
+          end
+        end
+      end
+      consumed
+    end
+
+    # Releases the press and emits a click when the same eligible target is under the pointer.
+    def up
+      process do
+        prune
+        pressed = @pressed
+        @pressed = nil
+        pressed.try { |region| region.interaction.not_nil!.pressed.set(false) }
+        hit = @pointer_known ? @frame.try(&.hit(@x, @y)) : nil
+        if target = pressed || hit
+          event = emit(EventKind::PointerUp, target)
+          if pressed && hit && pressed.entity.same?(hit.entity) && valid?(pressed) && !event.default_prevented?
+            emit(EventKind::Click, hit)
+          end
+        end
+      end
+    end
+
+    # Routes a touch update for host pointer *id*, accepting one touch at a time.
+    #
+    # Returns `false` if another touch owns capture or the phase has no matching begin.
+    def touch(id : UInt64, phase : TouchPhase, x : Float32, y : Float32) : Bool
+      raise ArgumentError.new("Touch coordinates must be finite") unless x.finite? && y.finite?
+      if phase.begin?
+        return false if @touch_id
+        @touch_id = id
+        begin
+          move(x, y)
+          down
+        rescue ex
+          @touch_id = nil
+          raise ex
+        end
+      else
+        return false unless @touch_id == id
+        if phase.move?
+          move(x, y)
+        else
+          begin
+            if phase.cancel?
+              process do
+                @x, @y = x, y
+                cancel_pressed
+              end
+            else
+              move(x, y)
+              up
+            end
+          ensure
+            @touch_id = nil
+            clear_hover
+          end
+        end
+      end
+      true
+    end
+
+    # Moves focus through eligible nodes in frame order, wrapping at either
+    # end. Returns whether there was a focusable node.
+    def tab(reverse = false) : Bool
+      found = false
+      process do
+        prune
+        if (target = @focused) && (host = target.entity[TextInputHost]?)
+          if host.handler.handle_tab(reverse)
+            found = true
+            next
+          end
+        end
+        if frame = @frame
+          candidates = frame.entries.select do |region|
+            frame.valid?(region) && region.interaction.not_nil!.focusable?
+          end
+          unless candidates.empty?
+            found = true
+            index = @focused.try { |old| candidates.index { |region| region.entity.same?(old.entity) } }
+            next_index = index ? (index + (reverse ? -1 : 1)) % candidates.size : (reverse ? candidates.size - 1 : 0)
+            focus(candidates[next_index])
+          end
+        end
+      end
+      found
+    end
+
+    # Commits *value* to the focused editable field when one is active.
+    def text_input(value : String) : Bool
+      handled = false
+      process do
+        prune
+        if target = @focused
+          if host = target.entity[TextInputHost]?
+            handled = host.handler.insert_text(value)
+          elsif field = target.entity[Editable]?.try(&.field)
+            field.buffer.commit(value)
+            handled = true
+          end
+        end
+      end
+      handled
+    end
+
+    # Tries to move focus spatially in *direction* and reports whether it changed.
+    def navigate(direction : FocusDirection) : Bool
+      changed = false
+      process do
+        prune
+        if (direction.left? || direction.right?) && (branch = @focused.try { |region| region.entity[TreeBranch]? })
+          branch.open.set(direction.right?)
+          changed = true
+          next
+        end
+        if (direction.up? || direction.down?) && (numeric = @focused.try { |region| region.entity[NumericInput]? })
+          numeric.adjust(direction.up? ? 1 : -1)
+          changed = true
+          next
+        end
+        if divider = @focused.try { |region| region.entity[SplitDivider]? }
+          if divider.vertical? ? (direction.up? || direction.down?) : (direction.left? || direction.right?)
+            divider.adjust(direction.left? || direction.up? ? -1 : 1)
+            changed = true
+            next
+          end
+        end
+        if (direction.left? || direction.right?) && (range = @focused.try { |region| region.entity[RangeControl]? })
+          range.adjust(direction.left? ? -1 : 1)
+          changed = true
+          next
+        end
+        if frame = @frame
+          candidates = frame.entries.select { |region| frame.valid?(region) && region.interaction.not_nil!.focusable? && frame.visible_bounds(region) }
+          target = if focused = @focused
+                     center_x, center_y = focused.center
+                     best = Float64::INFINITY
+                     chosen = nil.as(Region?)
+                     candidates.each do |candidate|
+                       x, y = candidate.center
+                       dx, dy = x - center_x, y - center_y
+                       forward, across = case direction
+                                         in .left?  then {-dx, dy}
+                                         in .right? then {dx, dy}
+                                         in .up?    then {-dy, dx}
+                                         in .down?  then {dy, dx}
+                                         end
+                       next if forward <= 0
+                       score = forward.to_f64 + across.to_f64 ** 2 / forward
+                       if score < best
+                         best = score
+                         chosen = candidate
+                       end
+                     end
+                     chosen
+                   else
+                     candidates.first?
+                   end
+          if target
+            focus(target)
+            changed = true
+          end
+        end
+      end
+      changed
+    end
+
+    # Updates the focused field's composition preview, or cancels it for `nil`.
+    def text_preedit(value : String?) : Bool
+      edit_text { |buffer| value ? buffer.preedit(value) : buffer.cancel_composition }
+    end
+
+    def text_command(command : TextCommand, extend_selection = false) : Bool
+      handled = false
+      process do
+        prune
+        if target = @focused
+          if host = target.entity[TextInputHost]?
+            handled = host.handler.handle_command(command, extend_selection)
+          elsif field = target.entity[Editable]?.try(&.field)
+            buffer = field.buffer
+            if buffer.multiline? || !(command.up? || command.down? || command.newline?)
+              buffer.command(command, extend_selection: extend_selection)
+              handled = true
+            end
+          end
+        end
+      end
+      handled
+    end
+
+    def copy_text(&write : String ->) : Bool
+      handled = false
+      process do
+        prune
+        if target = @focused
+          if host = target.entity[TextInputHost]?
+            handled = host.handler.copy_selection(&write)
+          elsif field = target.entity[Editable]?.try(&.field)
+            if value = field.buffer.selected_text
+              write.call(value)
+            end
+            handled = true
+          end
+        end
+      end
+      handled
+    end
+
+    def cut_text(&write : String ->) : Bool
+      handled = false
+      process do
+        prune
+        if target = @focused
+          if host = target.entity[TextInputHost]?
+            handled = host.handler.cut_selection(&write)
+          elsif field = target.entity[Editable]?.try(&.field)
+            field.buffer.cut(&write)
+            handled = true
+          end
+        end
+      end
+      handled
+    end
+
+    # Dispatches a context menu request at focus or at the pointer position.
+    #
+    # Returns whether a handler prevented the default action.
+    def context_menu(keyboard = false) : Bool
+      handled = false
+      process do
+        prune
+        target = keyboard ? @focused : @frame.try(&.hit(@x, @y))
+        if target
+          handled = emit(EventKind::ContextMenu, target, pointer_id: nil).default_prevented?
+        end
+      end
+      handled
+    end
+
+    # Dismisses an active dismissible overlay or cancels a press, reporting whether it acted.
+    def escape : Bool
+      handled = false
+      process do
+        if (target = @focused) && (host = target.entity[TextInputHost]?) && host.handler.handle_escape
+          handled = true
+        elsif dismiss = @frame.try(&.dismissible).try { |region| region.entity[Dismissible]? }
+          @deferred << -> { dismiss.dismiss }
+          handled = true
+        elsif @pressed
+          cancel_pressed
+          handled = true
+        end
+      end
+      handled
+    end
+
+    # Sends a keyboard-style click to the currently focused node.
+    def activate : Bool
+      handled = false
+      process do
+        prune
+        if target = @focused
+          handled = true
+          emit(EventKind::Click, target, pointer_id: nil, pointer_position: false)
+        end
+      end
+      handled
+    end
+
+    # Sends a click to a visible semantic node *entity* and reports whether it dispatched.
+    def activate(entity : Entity) : Bool
+      handled = false
+      process do
+        prune
+        if frame = @frame
+          target = frame.entries.find { |region| region.entity.same?(entity) && frame.valid?(region) }
+          if target && entity[Semantics]?
+            emit(EventKind::Click, target, pointer_id: nil, pointer_position: false)
+            handled = true
+          end
+        end
+      end
+      handled
+    end
+
+    # Clears focus, capture, and hover after the host loses input focus.
+    def blur
+      process do
+        cancel_pressed
+        focus(nil)
+        @touch_id = nil
+        clear_hover
+      end
+    end
+
+    # Releases the presented frame and closes known interactions.
+    def close
+      return if @closed
+      blur
+      @known.each &.close
+      @known.clear
+      @modal_history.clear
+      @frame = nil
+      @closed = true
+    end
+
+    # Reports whether `#close` has run.
+    def closed? : Bool
+      @closed
+    end
+
+    private def process(&)
+      raise ClosedError.new("Router is closed") if @closed
+      raise Error.new("Input dispatch is not reentrant; use Event#defer") if @dispatching
+      @dispatching = true
+      begin
+        yield
+      rescue error
+        @deferred.clear
+        report(error)
+      ensure
+        @dispatching = false
+      end
+      work = @deferred.dup
+      @deferred.clear
+      work.each do |callback|
+        begin
+          callback.call
+        rescue error
+          report(error)
+        end
+      end
+      prune
+    end
+
+    private def report(error : Exception) : Nil
+      handler = @on_error || raise error
+      handler.call(error)
+    end
+
+    private def valid?(region : Region) : Bool
+      @frame.try(&.valid?(region)) || false
+    end
+
+    private def updated_region(frame : Frame, previous : Region?) : Region?
+      return unless previous
+      frame.entries.find do |region|
+        region.entity.same?(previous.entity) && region.interaction.same?(previous.interaction) &&
+          region.text_field.try(&.field).same?(previous.text_field.try(&.field))
+      end || previous
+    end
+
+    private def cancel_pressed : Nil
+      pressed, @pressed = @pressed, nil
+      if pressed
+        pressed.interaction.try(&.pressed.set(false))
+        emit(EventKind::PointerCancel, pressed) if valid?(pressed)
+      end
+    end
+
+    private def clear_hover : Nil
+      @hover.each { |entity| entity[Interactive]?.try(&.state.hovered.set(false)) }
+      @hover.clear
+      @pointer_known = false
+    end
+
+    private def edit_text(&block : TextBuffer ->) : Bool
+      handled = false
+      process do
+        prune
+        if target = @focused
+          if field = target.entity[Editable]?.try(&.field)
+            yield field.buffer
+            handled = true
+          end
+        end
+      end
+      handled
+    end
+
+    private def prune
+      if frame = @frame
+        frame.entries.each do |region|
+          next if frame.valid?(region)
+          if state = region.interaction
+            if region.entity.dead? || !frame.attached?(region.entity)
+              state.close
+            else
+              state.reset
+            end
+          end
+        end
+      end
+      if pressed = @pressed
+        unless valid?(pressed)
+          pressed.interaction.try(&.pressed.set(false))
+          @pressed = nil
+        end
+      end
+      if focused = @focused
+        unless valid?(focused)
+          focused.interaction.try(&.focused.set(false))
+          focused.text_field.try(&.field.buffer.cancel_composition)
+          @focused = nil
+        end
+      end
+      unless @hover.empty?
+        region = @frame.try { |frame| frame.entries.find { |entry| entry.entity.same?(@hover.last) } }
+        @hover.clear unless region && valid?(region)
+      end
+    end
+
+    private def focus(target : Region?)
+      return if @focused.try(&.entity) == target.try(&.entity)
+      old = @focused
+      @focused = target
+      if old
+        old.interaction.not_nil!.focused.set(false)
+        old.text_field.try(&.field.buffer.cancel_composition)
+        emit(EventKind::Blur, old, false) if valid?(old)
+      end
+      if target && valid?(target)
+        target.interaction.not_nil!.focused.set(true)
+        emit(EventKind::Focus, target, false)
+      end
+    end
+
+    private def update_hover
+      frame = @frame
+      return unless frame
+      hit = frame.hit(@x, @y)
+      path = hit.try(&.path) || [] of Entity
+      previous = @hover
+      @hover = path
+      Signals.batch do
+        (previous - path).reverse_each do |entity|
+          entity[Interactive]?.try(&.state.hovered.set(false))
+          if region = frame.entries.find { |entry| entry.entity.same?(entity) }
+            emit(EventKind::HoverLeave, region, false) if frame.valid?(region)
+          end
+        end
+        (path - previous).each do |entity|
+          entity[Interactive]?.try(&.state.hovered.set(true))
+          if region = frame.entries.find { |entry| entry.entity.same?(entity) }
+            emit(EventKind::HoverEnter, region, false) if frame.valid?(region)
+          end
+        end
+      end
+    end
+
+    private def emit(kind : EventKind, region : Region, bubble = true, pointer_id : UInt64? = @touch_id, pointer_position = true) : Event
+      event = Event.new(kind, region.entity, @x, @y, @deferred, pointer_id, pointer_position ? region.local(@x, @y) : nil, region.width, @world)
+      begin
+        # Snapshot all listeners before invoking any; additions wait for next event.
+        listeners = region.path.map { |entity| {entity, entity[Interactive]?.try(&.state.listeners) || [] of Subscription} }
+        steps = [] of Tuple(Entity, Array(Subscription), Phase, Bool)
+        if bubble
+          listeners[0...-1].each { |pair| steps << {pair[0], pair[1], Phase::Capture, true} }
+        end
+        target = listeners.last
+        steps << {target[0], target[1], Phase::Target, true}
+        steps << {target[0], target[1], Phase::Target, false}
+        if bubble
+          listeners[0...-1].reverse_each { |pair| steps << {pair[0], pair[1], Phase::Bubble, false} }
+        end
+        steps.each do |entity, subscriptions, phase, capture|
+          break if event.immediate_stopped? || !valid?(region) || (event.stopped? && !event.current_target.same?(entity))
+          event.current_target = entity
+          event.phase = phase
+          subscriptions.each do |subscription|
+            break if event.immediate_stopped? || !valid?(region)
+            subscription.call(event) if subscription.active? && subscription.kind == kind && subscription.capture? == capture
+          end
+        end
+      ensure
+        event.finish
+      end
+      event
+    end
+  end
+end

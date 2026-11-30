@@ -1,0 +1,221 @@
+require "spec"
+require "../src/garnet-ui"
+require "../src/garnet-ui/testing"
+require "garnet-text-harfbuzz"
+require "harfbuzz/testing"
+
+alias ContainerUI = Garnet::UI
+alias ContainerLayout = Garnet::Layout
+alias ContainerSignals = Garnet::Signals
+
+describe "UI containers" do
+  it "recycles variable-height rows using their measured offsets" do
+    root = ContainerUI::Widgets.panel
+    indices = [] of ContainerSignals::Readable(Int32)
+    list = ContainerUI::Widgets.virtual_list([10_f32, 30_f32, 20_f32, 40_f32, 50_f32], 30_f32) do |index|
+      indices << index
+      ContainerUI::Widgets.panel
+    end
+    root << list
+    driver = ContainerUI::TestDriver.new(root, 120_f32, 45_f32)
+    nodes = list.children.to_a
+    driver.router.wheel(20_f32, 20_f32, 49_f32).should eq(49_f32)
+    driver.refresh
+    indices.first.get.should eq(2)
+    list.children.to_a.should eq(nodes)
+    list.children[1][ContainerUI::Style].layout.height.should eq(ContainerLayout::Length.points(20_f32))
+  ensure
+    driver.try &.close
+  end
+
+  it "recycles visible slots while scrolling across a large list" do
+    root = ContainerUI::Widgets.panel
+    indices = [] of ContainerSignals::Readable(Int32)
+    list = ContainerUI::Widgets.virtual_list(5000, 20_f32, 50_f32) do |index|
+      indices << index
+      ContainerUI::Widgets.panel
+    end
+    root << list
+    driver = ContainerUI::TestDriver.new(root, 120_f32, 60_f32)
+    indices.size.should eq(4)
+    initial = list.children.to_a
+    driver.router.wheel(20_f32, 20_f32, 2000_f32).should eq(2000_f32)
+    driver.refresh
+    indices.map(&.get).should eq([100, 101, 102, 103])
+    list.children.to_a.should eq(initial)
+  ensure
+    driver.try &.close
+  end
+
+  it "resizes a split through the captured divider" do
+    root = ContainerUI::Widgets.panel
+    first = ContainerUI::Widgets.panel
+    second = ContainerUI::Widgets.panel
+    ratio = ContainerSignals::State(Float32).new(0.5_f32)
+    split = ContainerUI::Widgets.split_pane(first, second, ratio, layout: ContainerLayout::Style.new(grow: 1_f32))
+    root << split
+    driver = ContainerUI::TestDriver.new(root, 200_f32, 70_f32)
+    driver.router.move(102_f32, 30_f32)
+    driver.router.down
+    driver.router.move(153_f32, 30_f32)
+    ratio.get.should be_close(0.755_f32, 0.001_f32)
+    driver.router.up
+    driver.refresh
+    driver.frame.box(first).width.should eq(151_f32)
+  ensure
+    driver.try &.close
+  end
+end
+
+it "docks a captured tab across groups and preserves its live content" do
+  root = ContainerUI::Widgets.panel
+  family = dock_test_font
+  first = ContainerUI::Widgets.panel
+  second = ContainerUI::Widgets.panel
+  dock = ContainerUI::DockLayout.new([
+    ContainerUI::DockPanel.new(:first, ContainerUI::Label.new("First", family), first),
+    ContainerUI::DockPanel.new(:second, ContainerUI::Label.new("Second", family), second),
+  ])
+  root << dock.entity
+  world = Garnet::World.new
+  world.adopt(root)
+  driver = ContainerUI::TestDriver.new(root, 240_f32, 150_f32)
+  tab = driver.frame.accessibility.find { |node| node.role.tab? && node.label == "Second" }.not_nil!
+  driver.router.move(tab.bounds.x + 5, tab.bounds.y + 5)
+  driver.router.down
+  driver.router.move(225_f32, 85_f32)
+  driver.refresh.find(role: :status, label: "Split right").size.should eq(1)
+  driver.router.up
+  driver.refresh
+  dock.groups.should eq([[:first], [:second]])
+  driver.frame.find(role: :status).should be_empty
+  second.dead?.should be_false
+  driver.frame.box(second).height.should be > 0
+ensure
+  driver.try &.close
+end
+
+it "stacks a dragged panel on another panel's label, even when that tab is inactive" do
+  family = dock_test_font
+  content = ContainerUI::Widgets.panel
+  dock = ContainerUI::DockLayout.new([
+    ContainerUI::DockPanel.new(:scene, ContainerUI::Label.new("Scene", family), content),
+    ContainerUI::DockPanel.new(:project, ContainerUI::Label.new("Project", family), ContainerUI::Widgets.panel),
+    ContainerUI::DockPanel.new(:console, ContainerUI::Label.new("Console", family), ContainerUI::Widgets.panel, accepts_drop: false),
+  ])
+  dock.restore(ContainerUI::DockSplitState.new(
+    ContainerUI::DockStackState.new([:scene], :scene),
+    ContainerUI::DockStackState.new([:project, :console], :console), 0.45_f32))
+  world = Garnet::World.new
+  world.adopt(dock.entity)
+  handle = content.handle
+  driver = ContainerUI::TestDriver.new(dock.entity, 360_f32, 220_f32)
+  scene = driver.frame.accessibility.find!(&.label.==("Scene")).bounds
+  project = driver.frame.accessibility.find!(&.label.==("Project")).bounds
+  console = driver.frame.accessibility.find!(&.label.==("Console")).bounds
+  driver.router.move(scene.x + 5, scene.y + 5)
+  driver.router.down
+  driver.router.move(console.x + 5, console.y + 5)
+  driver.refresh.find(role: :status).should be_empty
+  driver.router.move(project.x + 5, project.y + 5)
+  driver.refresh.find(role: :status, label: "Stack with Project").size.should eq(1)
+  dock.groups.should eq([[:scene], [:project, :console]])
+  driver.router.up
+  driver.refresh.find(role: :status).should be_empty
+  dock.groups.should eq([[:project, :console, :scene]])
+  dock.snapshot.as(ContainerUI::DockStackState).active.should eq(:scene)
+  world.resolve?(handle).should be(content)
+ensure
+  driver.try &.close
+end
+
+it "previews a split on the divider and clears the guide when the drag is canceled" do
+  family = dock_test_font
+  dock = ContainerUI::DockLayout.new([
+    ContainerUI::DockPanel.new(:scene, ContainerUI::Label.new("Scene", family), ContainerUI::Widgets.panel),
+    ContainerUI::DockPanel.new(:game, ContainerUI::Label.new("Game", family), ContainerUI::Widgets.panel),
+    ContainerUI::DockPanel.new(:inspector, ContainerUI::Label.new("Inspector", family), ContainerUI::Widgets.panel),
+  ])
+  dock.dock(:inspector, :scene, :right).should be_true
+  driver = ContainerUI::TestDriver.new(dock.entity, 360_f32, 220_f32)
+  start = driver.frame.accessibility.find!(&.label.==("Game")).bounds
+  divider = driver.frame.accessibility.find!(&.role.separator?).bounds
+  x, y = divider.x + divider.width * 0.75_f32, 120_f32
+  driver.router.move(start.x + 5, start.y + 5)
+  driver.router.down
+  driver.router.move(x, y)
+  guide = driver.refresh.accessibility.find { |node| node.role.status? && node.label == "Split left" }
+  guide.should_not be_nil
+  guide.not_nil!.bounds.x.should be >= divider.x + divider.width
+  driver.router.move(-10_f32, y)
+  driver.refresh.find(role: :status).should be_empty
+  driver.router.move(x, y)
+  driver.refresh.find(role: :status, label: "Split left").size.should eq(1)
+  driver.escape.should be_true
+  driver.frame.find(role: :status).should be_empty
+  driver.router.up
+  dock.groups.should eq([[:scene, :game], [:inspector]])
+
+  driver.router.move(start.x + 5, start.y + 5)
+  driver.router.down
+  driver.router.move(x, y)
+  driver.refresh.find(role: :status, label: "Split left").size.should eq(1)
+  driver.router.up
+  driver.refresh.find(role: :status).should be_empty
+  dock.groups.should eq([[:scene], [:game], [:inspector]])
+ensure
+  driver.try &.close
+end
+
+private def dock_test_font
+  font = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))
+  Garnet::Text::FontFamily.new([font.as(Garnet::Text::Font)])
+end
+
+it "round trips dock layout state and enforces panel drop and resize policies" do
+  family = dock_test_font
+  fixed = ContainerUI::DockPanel.new(:fixed, ContainerUI::Label.new("Fixed", family), ContainerUI::Widgets.panel,
+    repositionable: false, resize_horizontal: false)
+  flexible = ContainerUI::DockPanel.new(:flexible, ContainerUI::Label.new("Flexible", family), ContainerUI::Widgets.panel)
+  dock = ContainerUI::DockLayout.new([fixed, flexible])
+  dock.dock(:fixed, :flexible, :left).should be_false
+  dock.dock(:flexible, :fixed, :right).should be_true
+  snapshot = dock.snapshot.as(ContainerUI::DockSplitState)
+  snapshot.ratio.should eq(0.5_f32)
+  dock.dock(:flexible, :fixed).should be_true
+  dock.groups.should eq([[:fixed, :flexible]])
+  dock.restore(snapshot)
+  dock.groups.should eq([[:fixed], [:flexible]])
+  root = ContainerUI::Widgets.panel
+  root << dock.entity
+  driver = ContainerUI::TestDriver.new(root, 240_f32, 150_f32)
+  driver.frame.find(role: :separator).should be_empty
+ensure
+  driver.try &.close
+end
+
+it "collapses a lower dock to its tabs and restores content and split proportion" do
+  family = dock_test_font
+  scene = ContainerUI::Widgets.panel
+  console = ContainerUI::Widgets.panel
+  dock = ContainerUI::DockLayout.new([
+    ContainerUI::DockPanel.new(:scene, ContainerUI::Label.new("Scene", family), scene),
+    ContainerUI::DockPanel.new(:console, ContainerUI::Label.new("Console", family), console),
+  ])
+  dock.dock(:console, :scene, :bottom, ratio: 0.7_f32).should be_true
+  driver = ContainerUI::TestDriver.new(dock.entity, 280_f32, 200_f32)
+  height = driver.frame.box(scene).height
+  dock.collapse(:console, true).should be_true
+  driver.refresh
+  driver.frame.box(scene).height.should be > height
+  driver.frame.box(console).height.should eq(0_f32)
+  snapshot = dock.snapshot.as(ContainerUI::DockSplitState)
+  snapshot.second.as(ContainerUI::DockStackState).collapsed?.should be_true
+  tab = driver.frame.find(label: "Console", role: :tab).first
+  driver.router.activate(tab).should be_true
+  driver.refresh
+  driver.frame.box(scene).height.should eq(height)
+  console.dead?.should be_false
+ensure
+  driver.try &.close
+end
