@@ -5,31 +5,45 @@ license: MIT
 description: Code-first scene/ECS flexbox UI and input routing
 dependencies:
   garnet-input:
-    path: ../input
+    github: garnet-engine/input
+    branch: main
   garnet-layout:
-    path: ../layout
+    github: garnet-engine/layout
+    branch: main
   garnet-localization:
-    path: ../localization
+    github: garnet-engine/localization
+    branch: main
   garnet-scene:
-    path: ../scene
+    github: garnet-engine/scene
+    branch: main
   garnet-vector:
-    path: ../vector
+    github: garnet-engine/vector
+    branch: main
   garnet-text-layout:
-    path: ../text-layout
+    github: garnet-engine/text-layout
+    branch: main
   unibreak:
-    path: ../unibreak.cr
+    github: garnet-engine/unibreak.cr
+    branch: main
   garnet-signals:
-    path: ../signals
+    github: garnet-engine/signals
+    branch: main
   garnet-animation:
-    path: ../animation
+    github: garnet-engine/animation
+    branch: main
 development_dependencies:
   garnet-ui-glfw:
-    path: ../ui-glfw
+    github: garnet-engine/ui-glfw
+    branch: main
   garnet-text-harfbuzz:
-    path: ../text-harfbuzz
+    github: garnet-engine/text-harfbuzz
+    branch: main
   harfbuzz:
-    path: ../harfbuzz.cr
+    github: garnet-engine/harfbuzz.cr
+    branch: main
   garnet-renderer-gl:
-    path: ../renderer-gl
+    github: garnet-engine/renderer-gl
+    branch: main
   garnet-platform-glfw:
-    path: ../platform-glfw
+    github: garnet-engine/platform-glfw
+    branch: main
