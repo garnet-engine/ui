@@ -71,10 +71,12 @@ module Garnet::UI
     protected getter entries : Array(Region)
     protected getter root : Entity
     protected getter modal : Entity?
+    # The `Attention` decorations drawn over the UI, already part of `#drawing`.
+    getter attention : Graphics::Drawing?
 
     def initialize(@root, @drawing, @entries, @boxes : Hash(Entity, Layout::Rect), @width, @height,
                    @scroll_limits = {} of Entity => Float32, @accessibility = [] of AccessibilityNode,
-                   @modal : Entity? = nil)
+                   @modal : Entity? = nil, @attention : Graphics::Drawing? = nil)
     end
 
     # Returns the layout box for *entity*, raising `KeyError` if it is absent.
@@ -180,6 +182,8 @@ module Garnet::UI
   class Root
     getter entity : Entity
     property theme : Theme
+    # Marks for elements that changed out of sight; see `Attention`.
+    getter attention = Attention.new
     @owned = [] of Interaction
     @scopes = [] of Scope
     @clips = {} of Entity => Graphics::Primitive
@@ -193,7 +197,7 @@ module Garnet::UI
 
     # Reports whether retained scopes found in the last layout or advance have clock work.
     def needs_frame? : Bool
-      @scopes.any?(&.needs_frame?)
+      @scopes.any?(&.needs_frame?) || attention.animating?
     end
 
     # Advances retained scopes by a nonnegative *delta* and closes removed scopes.
@@ -217,6 +221,7 @@ module Garnet::UI
         (@scopes - scopes).each &.close
         @scopes = scopes
         scopes.each &.advance(delta)
+        attention.advance(delta)
       ensure
         @advancing = false
       end
@@ -264,6 +269,7 @@ module Garnet::UI
       accessibility = [] of AccessibilityNode
       scroll_limits = {} of Entity => Float32
       observed_bounds = {} of Bounds => Layout::Rect?
+      anchored = [] of Tuple(String, Layout::Rect)
       modal = nil.as(Entity?)
       publish = uninitialized Proc(Entity, Garnet::Math::Mat4, Array(Entity), Array(Region), Bool, Bool, Float32, Nil)
       publish = ->(entity : Entity, parent : Garnet::Math::Mat4, path : Array(Entity), clips : Array(Region), visible : Bool, enabled : Bool, parent_scroll : Float32) do
@@ -296,6 +302,9 @@ module Garnet::UI
         entries << region
         if observer = entity[Bounds]?
           observed_bounds[observer] = visible ? Frame.clipped_bounds(region, width, height) : nil
+        end
+        if visible && (anchor = entity[ElementId]?) && (bounds = Frame.clipped_bounds(region, width, height))
+          anchored << {anchor.id, bounds}
         end
         if visible && (semantics = entity[Semantics]?) && (bounds = Frame.clipped_bounds(region, width, height))
           label = semantics.label || entity[Caption]?.try(&.label.text)
@@ -384,7 +393,13 @@ module Garnet::UI
         allowed = entries.select { |region| region.path.includes?(top) }.map(&.entity).to_set
         accessibility.select! { |entry| allowed.includes?(entry.entity) }
       end
-      frame = Frame.new(entity, Scene.new.extract(entity), entries, boxes, width, height, scroll_limits, accessibility, modal)
+      attention.observe(anchored.map(&.[0]).to_set)
+      drawing = Scene.new.extract(entity)
+      overlay = attention.overlay(anchored, theme)
+      if overlay
+        drawing = Graphics::Drawing.adopt([Graphics::PictureOp.new(drawing).as(Graphics::DrawingOp), Graphics::PictureOp.new(overlay)])
+      end
+      frame = Frame.new(entity, drawing, entries, boxes, width, height, scroll_limits, accessibility, modal, overlay)
       Signals.batch do
         (@bounds - observed_bounds.keys).each { |observer| observer.rect.set(nil) }
         observed_bounds.each { |observer, rect| observer.rect.set(rect) }

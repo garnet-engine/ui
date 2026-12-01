@@ -274,6 +274,28 @@ checkboxes, switches, radio groups, sliders, tabs and collapsibles through
 ordinary typed signals and handlers. Use `corners: {tl, tr, br, bl}` for
 individual corner radii.
 
+## Attention
+
+`Root#attention` draws the eye to elements that changed while nobody was
+looking, for example after an edit made by an agent or another process.
+Give an element an `ElementId`, which works like an HTML id. Then mark it,
+even if the element is hidden or hasn't been built yet:
+
+```crystal
+row << U::ElementId.new("field:rotor/speed")
+ui.attention.reveal("field:rotor/speed")    # glows once, the next time it is visible
+ui.attention.notify("tab:code", until: "mode:code") # a dot until mode:code is shown
+dock.request_attention(:console, ui.attention)      # a dot on the tab until the panel is open
+```
+
+Each layout matches these marks against the elements laid out visible.
+Elements that are clipped or scrolled out of view don't count. A revealed
+element glows with the theme's `:ring` color and fades over
+`Attention::GLOW`; a reveal that is never seen lapses after `expires_in`.
+Dots use `:primary` and stay until their `until` element has been visible
+or `clear` removes them. `Root#needs_frame?` stays true while a glow
+fades, and `Frame#attention` holds the decorations drawn over the UI.
+
 ## Retained runtime and widgets
 
 Call `ui.advance(delta)` before layout to drive scope-owned timers and

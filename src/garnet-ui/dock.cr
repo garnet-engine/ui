@@ -118,7 +118,6 @@ module Garnet::UI
     @collapsible_panels : Set(Symbol)
     @hide_collapsed_sidebars = false
     @guides = {} of Tabs => Guide
-    @attention = Set(Symbol).new
     @drag : TabDrag?
     @dragging = false
     @preview : Drop?
@@ -162,12 +161,20 @@ module Garnet::UI
       rebuild
     end
 
-    def request_attention(id : Symbol) : Bool
-      group = leaves(@layout).find { |tabs| tabs.panels.includes?(id) }
-      return false unless group && group.active != id
-      @attention.add(id)
-      decorate_tab(id, false)
-      true
+    # The `ElementId` id of panel *id*'s tab.
+    def self.tab_anchor(id : Symbol) : String
+      "dock-tab:#{id}"
+    end
+
+    # The `ElementId` id of the area showing panel *id*'s content.
+    def self.panel_anchor(id : Symbol) : String
+      "dock-panel:#{id}"
+    end
+
+    # Puts *attention*'s dot on panel *id*'s tab until the panel is shown.
+    def request_attention(id : Symbol, attention : Attention) : Nil
+      raise ArgumentError.new("Unknown dock panel #{id}") unless @panels.has_key?(id)
+      attention.notify(DockLayout.tab_anchor(id), until: DockLayout.panel_anchor(id))
     end
 
     def select(id : Symbol) : Bool
@@ -450,11 +457,13 @@ module Garnet::UI
         if content_style.layout.height.nil? && content_style.layout.grow.zero?
           panel.content << content_style.with_layout(content_style.layout.with_grow(1_f32))
         end
+        slot << ElementId.new(DockLayout.panel_anchor(id))
         region << slot
         @mounted[id] = slot
         tab = Widgets.button(panel.title, Style.new(layout: Layout::Style.new(height: Layout::Length.points(30_f32), padding: 5_f32)))
         tab << Foreground.new(:foreground)
         tab << Semantics.new(:tab)
+        tab << ElementId.new(DockLayout.tab_anchor(id))
         tab << Bounds.new
         tab << CursorHint.new(:hand, :move) if panel.repositionable
         tab_list << tab
@@ -545,7 +554,6 @@ module Garnet::UI
     private def activate(group : Tabs, active : Symbol, *, expand = true) : Nil
       group.collapsed.set(false) if expand
       group.active = active
-      @attention.delete(active)
       collapsed = group.collapsed.get
       hide_tabs = false
       if control = @collapse_buttons[group]?
@@ -571,13 +579,11 @@ module Garnet::UI
       end
       if @underlined_tabs
         @headers[id] << Foreground.new(active ? :foreground : :muted)
-        edge = (active || @attention.includes?(id)) ? Border.new(2_f32, :primary) : nil
+        edge = active ? Border.new(2_f32, :primary) : nil
         @headers[id] << BoxStyle.new(fill: active ? :surface : nil, bottom: edge)
         return
       end
-      fill = active ? :accent : :surface
-      edge = @attention.includes?(id) ? Border.new(2_f32, :primary) : nil
-      @headers[id] << BoxStyle.new(fill: fill, bottom: edge)
+      @headers[id] << BoxStyle.new(fill: active ? :accent : :surface)
     end
 
     private def bind_tab(tab : Entity, group : Tabs, id : Symbol) : Nil
