@@ -118,6 +118,7 @@ module Garnet::UI
     @collapsible_panels : Set(Symbol)
     @hide_collapsed_sidebars = false
     @guides = {} of Tabs => Guide
+    @badges = {} of Symbol => Badge
     @drag : TabDrag?
     @dragging = false
     @preview : Drop?
@@ -171,10 +172,13 @@ module Garnet::UI
       "dock-panel:#{id}"
     end
 
-    # Puts *attention*'s dot on panel *id*'s tab until the panel is shown.
-    def request_attention(id : Symbol, attention : Attention) : Nil
+    # Shows a dot on panel *id*'s tab while *fingerprint* differs from its
+    # value when the panel was last shown (see `Attention`): what the panel
+    # displays has changed since the user last looked.
+    def badge(id : Symbol, &fingerprint : -> UInt64) : Nil
       raise ArgumentError.new("Unknown dock panel #{id}") unless @panels.has_key?(id)
-      attention.notify(DockLayout.tab_anchor(id), until: DockLayout.panel_anchor(id))
+      @badges[id] = Badge.new(DockLayout.panel_anchor(id), &fingerprint)
+      @headers[id]?.try { |tab| tab << @badges[id] }
     end
 
     def select(id : Symbol) : Bool
@@ -464,6 +468,7 @@ module Garnet::UI
         tab << Foreground.new(:foreground)
         tab << Semantics.new(:tab)
         tab << ElementId.new(DockLayout.tab_anchor(id))
+        @badges[id]?.try { |badge| tab << badge }
         tab << Bounds.new
         tab << CursorHint.new(:hand, :move) if panel.repositionable
         tab_list << tab

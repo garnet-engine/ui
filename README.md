@@ -274,26 +274,51 @@ checkboxes, switches, radio groups, sliders, tabs and collapsibles through
 ordinary typed signals and handlers. Use `corners: {tl, tr, br, bl}` for
 individual corner radii.
 
-## Attention
+## Attention and value bindings
 
-`Root#attention` draws the eye to elements that changed while nobody was
-looking, for example after an edit made by an agent or another process.
-Give an element an `ElementId`, which works like an HTML id. Then mark it,
-even if the element is hidden or hasn't been built yet:
+Both work by looking, not by being told, which matches the pull-based ECS
+underneath. Nothing has to report a change. Each `Root#layout` checks.
+
+**Value bindings** tie a control to a value that lives elsewhere, such as a
+game entity's component or a document property, in both directions.
+`ValueBinding(T)` takes a *revision* (a number that changes whenever the
+value may have, such as `Garnet::ComponentRef#revision`), a *read*, a *show*
+that updates the control, and optionally a *write* and an *editing* check.
+Put it on the element with `Bound`:
 
 ```crystal
-row << U::ElementId.new("field:rotor/speed")
-ui.attention.reveal("field:rotor/speed")    # glows once, the next time it is visible
-ui.attention.notify("tab:code", until: "mode:code") # a dot until mode:code is shown
-dock.request_attention(:console, ui.attention)      # a dot on the tab until the panel is open
+health = player.component_ref(Health)
+binding = U::ValueBinding(Int32).new(
+  revision: -> { health.revision || 0_u64 },
+  read: -> { health.get?.try(&.points) || 0 },
+  show: ->(points : Int32) { field.buffer.replace_all(points.to_s); nil },
+  write: ->(points : Int32) { health.set(Health.new(points)); nil },
+  editing: -> { control[U::Interactive].state.focused.get })
+control << U::Bound.new(binding)
+binding.write(12) # from the control's commit
 ```
 
-Each layout matches these marks against the elements laid out visible.
-Elements that are clipped or scrolled out of view don't count. A revealed
-element glows with the theme's `:ring` color and fades over
-`Attention::GLOW`; a reveal that is never seen lapses after `expires_in`.
-Dots use `:primary` and stay until their `until` element has been visible
-or `clear` removes them. `Root#needs_frame?` stays true while a glow
+Before measuring, every layout asks each binding's source for its revision.
+When the revision has moved, the binding reads the value and shows it if it
+differs. The game, an agent or undo can all change the value this way. While
+the control is being edited, the update waits. Writes go to the source and
+count as seen, so they don't bounce back.
+
+**Attention** makes an element glow when what it shows has changed since
+the user last saw it. Give the element an `ElementId`, which works like an
+HTML id. Its fingerprint comes from its `Bound` value, or from a
+`Fingerprint` (`Fingerprint.of(name)`). `Root#attention` remembers each id's
+fingerprint from when it was last visible (on screen, not clipped or
+scrolled away). A visible element whose fingerprint differs glows with the
+theme's `:ring` color, fading over `Attention::GLOW`. That covers a value
+changing in view and one that changed while hidden, in another mode, or
+not built yet. An element seen for the first time has nothing to compare
+against, so it doesn't glow.
+
+A `Badge` puts a `:primary` dot on an element, such as a tab, while its
+fingerprint differs from its value when its watched element was last
+visible. `DockLayout#badge(:console) { errors.size.to_u64 }` badges a dock
+tab until its panel is shown. `Root#needs_frame?` stays true while a glow
 fades, and `Frame#attention` holds the decorations drawn over the UI.
 
 ## Retained runtime and widgets

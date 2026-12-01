@@ -1,6 +1,7 @@
 module Garnet::UI
-  # Names a UI element for `Attention`, the way an HTML id names an anchor.
-  # Ids needn't be unique: every visible element with the id takes part.
+  # Names a UI element, the way an HTML id names an anchor, so `Attention`
+  # can recognise it across rebuilds. Ids needn't be unique: every visible
+  # element with the id takes part.
   struct ElementId < Garnet::Component
     getter id : String
 
@@ -8,72 +9,139 @@ module Garnet::UI
     end
   end
 
-  # Draws the eye to UI elements that changed while nobody was looking at
-  # them, typically because the change came from outside (an agent, a file
-  # changed on disk, a finished build).
+  # What an element shows, reduced to a number that changes when it does
+  # (usually `value.hash`). Elements with a `Bound` value use the binding's
+  # instead.
+  struct Fingerprint < Garnet::Component
+    getter value : UInt64
+
+    def initialize(@value : UInt64)
+    end
+
+    # The fingerprint of *value*.
+    def self.of(value) : self
+      new(value.hash)
+    end
+  end
+
+  # A dot on an element (a tab, say) while what it stands for has changed
+  # since that was last on screen: *fingerprint* is read every layout and
+  # compared with its value when an element with id *watch* (the tab's
+  # panel) was last visible.
+  struct Badge < Garnet::Component
+    getter watch : String
+    getter fingerprint : Proc(UInt64)
+
+    def initialize(@watch : String, &@fingerprint : -> UInt64)
+    end
+  end
+
+  # A control's link to a value it shows and edits, checked by every layout.
+  # See `ValueBinding`.
+  abstract class Binding
+    # Reads the source if it may have changed and shows a new value, unless
+    # the control is being edited. Returns whether it showed one.
+    abstract def sync : Bool
+
+    # The fingerprint of the value shown.
+    abstract def fingerprint : UInt64
+  end
+
+  # Ties a control to a value that lives elsewhere (a component of a game
+  # entity, a document property) in both directions, by pulling:
   #
-  # Attention is kept apart from the UI tree, so what changed doesn't have to
-  # be on screen, or even exist, when it is marked: a field of an entity
-  # that isn't selected, or a panel in another mode. Each `Root#layout`
-  # matches it against the `ElementId`s laid out visible (on screen, not
-  # clipped away):
+  # * every layout asks the source for its *revision*, a number that changes
+  #   whenever the value may have (`Garnet::ComponentRef#revision`, a
+  #   document's revision). When it moves, the value is *read* and, if it
+  #   differs, handed to the control to *show*, unless the control reports
+  #   it is *editing* (focused, being dragged), in which case it waits;
+  # * the control's commits go through `#write`, which writes the source and
+  #   takes the result as seen, so it doesn't bounce back.
   #
-  # * `#reveal` makes the elements anchored at an id glow briefly the next
-  #   time one is visible, then forgets it.
-  # * `#notify` puts a dot on the elements anchored at an id (a tab, say)
-  #   until an element anchored at its *until* id (that tab's panel) has been
-  #   visible, or until `#clear`.
+  # Put it on the element with `Bound`; give that an `ElementId` and
+  # `Attention` makes it glow when the value changes in view, or changed
+  # while out of view.
+  class ValueBinding(T) < Binding
+    getter value : T
+    @seen : UInt64
+
+    def initialize(*, @revision : Proc(UInt64), @read : Proc(T), @show : Proc(T, Nil),
+                   @write : Proc(T, Nil)? = nil, @editing : Proc(Bool)? = nil)
+      @seen = @revision.call
+      @value = @read.call
+    end
+
+    def sync : Bool
+      revision = @revision.call
+      return false if revision == @seen || @editing.try(&.call)
+      @seen = revision
+      value = @read.call
+      return false if value == @value
+      @value = value
+      @show.call(value)
+      true
+    end
+
+    # Writes *value* to the source. If the source keeps something else
+    # (clamped, rejected in part), the control is shown that.
+    def write(value : T) : Nil
+      writer = @write || raise Error.new("This value binding is read-only")
+      writer.call(value)
+      @seen = @revision.call
+      @value = @read.call
+      @show.call(@value) unless @value == value
+    end
+
+    def fingerprint : UInt64
+      @value.hash
+    end
+  end
+
+  # Puts a `Binding` on an element, for `Root#layout` to sync.
+  struct Bound < Garnet::Component
+    getter binding : Binding
+
+    def initialize(@binding : Binding)
+    end
+  end
+
+  # Draws the eye to what changed since the user last saw it, by looking
+  # rather than being told: each `Root#layout` compares the fingerprint of
+  # every visible element that has an `ElementId` (from its `Bound` value or
+  # `Fingerprint`) with the one it had when last visible.
   #
-  # ```
-  # attention = root.attention
-  # attention.reveal("field:rotor/transform/position")
-  # attention.notify(DockLayout.tab_anchor(:inspector), until: DockLayout.panel_anchor(:inspector))
-  # ```
+  # * An element whose fingerprint differs glows briefly. That covers a value
+  #   changing in view (the game moved it, an agent edited it) and one that
+  #   changed while scrolled away, collapsed, in another mode or not even
+  #   built, as soon as it is shown again. An element seen for the first
+  #   time doesn't glow: there is nothing to compare.
+  # * A `Badge` shows a dot while its fingerprint differs from the one it had
+  #   when its watched element was last visible.
+  #
+  # Whatever made the change, nobody has to report it.
   class Attention
-    # How long a revealed element glows.
+    # How long a changed element glows.
     GLOW = 1.4.seconds
 
     @clock = Time::Span.zero
-    @reveals = {} of String => Time::Span
+    @seen = {} of String => UInt64
     @glows = {} of String => Time::Span
-    @badges = {} of String => String?
+    @badge_seen = {} of String => UInt64
+    @dots = Set(String).new
 
-    # Makes elements anchored at *id* glow the next time one is visible.
-    # The request lapses after *expires_in* of UI time.
-    def reveal(id : String, *, expires_in : Time::Span = 10.minutes) : Nil
-      raise ArgumentError.new("Attention must not expire immediately") unless expires_in > Time::Span.zero
-      @reveals[id] = @clock + expires_in
+    # The fingerprint element *id* had when last visible.
+    def seen(id : String) : UInt64?
+      @seen[id]?
     end
 
-    # Marks elements anchored at *id* with a dot until an element anchored at
-    # *cleared_by* is visible (never, if nil) or `#clear` is called.
-    def notify(id : String, *, until cleared_by : String? = nil) : Nil
-      @badges[id] = cleared_by
-    end
-
-    # Removes the dot from elements anchored at *id*.
-    def clear(id : String) : Nil
-      @badges.delete(id)
-    end
-
-    # Whether elements anchored at *id* will glow when next visible.
-    def pending?(id : String) : Bool
-      @reveals.has_key?(id)
-    end
-
-    # Whether elements anchored at *id* show a dot.
-    def notified?(id : String) : Bool
-      @badges.has_key?(id)
-    end
-
-    # Whether elements anchored at *id* are glowing now.
+    # Whether elements with *id* are glowing now.
     def glowing?(id : String) : Bool
       !glow(id).nil?
     end
 
-    # Ids waiting to be revealed.
-    def pending : Array(String)
-      @reveals.keys
+    # Whether the badge watching element *watch* shows a dot.
+    def dot?(watch : String) : Bool
+      @dots.includes?(watch)
     end
 
     # Whether a glow is fading, so the UI needs frames.
@@ -81,18 +149,39 @@ module Garnet::UI
       !@glows.empty?
     end
 
-    # Advances glows and expiry by *delta* of UI time; `Root#advance` calls it.
+    # Forgets what elements with ids starting with *prefix* looked like, so
+    # they count as first seen again.
+    def forget(prefix : String) : Nil
+      @seen.reject! { |id, _| id.starts_with?(prefix) }
+    end
+
+    # Advances glows by *delta* of UI time; `Root#advance` calls it.
     def advance(delta : Time::Span) : Nil
       @clock += delta
-      @reveals.reject! { |_, expiry| expiry <= @clock }
       @glows.reject! { |_, started| @clock - started >= GLOW }
     end
 
-    # Takes the anchors visible in a layout: starts their glows and clears
-    # the dots they were waiting for.
-    protected def observe(visible : Set(String)) : Nil
-      visible.each { |id| @glows[id] = @clock if @reveals.delete(id) }
-      @badges.reject! { |_, cleared_by| cleared_by && visible.includes?(cleared_by) }
+    # Takes the elements visible in a layout, with their fingerprints, and
+    # the badges with their current fingerprints and whether they are
+    # visible.
+    protected def observe(visible : Array(Tuple(String, UInt64?)), badges : Array(Tuple(String, UInt64))) : Nil
+      shown = Set(String).new
+      visible.each do |(id, fingerprint)|
+        shown << id
+        next unless fingerprint
+        previous = @seen[id]?
+        @glows[id] = @clock if previous && previous != fingerprint
+        @seen[id] = fingerprint
+      end
+      @dots.clear
+      badges.each do |(watch, fingerprint)|
+        seen = @badge_seen[watch]?
+        if seen.nil? || shown.includes?(watch)
+          @badge_seen[watch] = fingerprint
+        elsif seen != fingerprint
+          @dots << watch
+        end
+      end
     end
 
     # The glow's strength for *id*, from 1 when it starts to 0, if it glows.
@@ -102,23 +191,25 @@ module Garnet::UI
       (1_f32 - progress) ** 2
     end
 
-    # Decorations for the visible anchored elements, drawn over the UI.
-    protected def overlay(anchors : Array(Tuple(String, Layout::Rect)), theme : Theme) : Graphics::Drawing?
-      marks = anchors.select { |(id, _)| @glows.has_key?(id) || @badges.has_key?(id) }
-      return if marks.empty?
-      ring = theme.color(:ring)
-      dot = theme.color(:primary)
+    # Decorations drawn over the UI: glows on *elements* and dots on
+    # *badged* elements (by the id they watch), with their visible bounds.
+    protected def overlay(elements : Array(Tuple(String, Layout::Rect)), badged : Array(Tuple(String, Layout::Rect)),
+                          theme : Theme) : Graphics::Drawing?
+      glowing = elements.select { |(id, _)| @glows.has_key?(id) }
+      dotted = badged.select { |(watch, _)| @dots.includes?(watch) }
+      return if glowing.empty? && dotted.empty?
       Graphics::Drawing.record do |canvas|
-        marks.each do |(id, rect)|
-          if strength = glow(id)
-            outline = Vector::Path.build { |pen| pen.round_rect(rect.x + 1, rect.y + 1, {rect.width - 2, 0_f32}.max, {rect.height - 2, 0_f32}.max, 4) }
-            canvas.fill(outline, ring.with_alpha(0.22_f32 * strength))
-            canvas.stroke(outline, ring.with_alpha(strength), Vector::Stroke.new(width: 2.0))
-          end
-          if @badges.has_key?(id)
-            radius = {3.5_f32, rect.height / 4}.min
-            canvas.fill(Vector::Path.build { |pen| pen.circle(rect.x + rect.width - radius - 3, rect.y + radius + 3, radius) }, dot)
-          end
+        ring = theme.color(:ring)
+        glowing.each do |(id, rect)|
+          strength = glow(id) || next
+          outline = Vector::Path.build { |pen| pen.round_rect(rect.x + 1, rect.y + 1, {rect.width - 2, 0_f32}.max, {rect.height - 2, 0_f32}.max, 4) }
+          canvas.fill(outline, ring.with_alpha(0.22_f32 * strength))
+          canvas.stroke(outline, ring.with_alpha(strength), Vector::Stroke.new(width: 2.0))
+        end
+        dot = theme.color(:primary)
+        dotted.each do |(_, rect)|
+          radius = {3.5_f32, rect.height / 4}.min
+          canvas.fill(Vector::Path.build { |pen| pen.circle(rect.x + rect.width - radius - 3, rect.y + radius + 3, radius) }, dot)
         end
       end
     end

@@ -240,6 +240,8 @@ module Garnet::UI
         raise ArgumentError.new("UI depth/node limit exceeded") if depth > 64 || mapping.size >= 10_000
         raise ArgumentError.new("UI hierarchy cycle or multiple parents") unless active.add?(entity)
         style = entity[Style]? || raise ArgumentError.new("Every UI descendant requires a UI Style")
+        # Pull bound values before measuring, so a changed value lays out now.
+        entity[Bound]?.try &.binding.sync
         if entity[Graphics::Components::Mask]? || entity[Graphics::Components::Viewport]? || entity[Graphics::Components::Surface]? || entity[Graphics::Components::Pattern]?
           raise ArgumentError.new("UI input through masks/viewports is not supported")
         end
@@ -269,7 +271,9 @@ module Garnet::UI
       accessibility = [] of AccessibilityNode
       scroll_limits = {} of Entity => Float32
       observed_bounds = {} of Bounds => Layout::Rect?
-      anchored = [] of Tuple(String, Layout::Rect)
+      elements = [] of Tuple(String, UInt64?, Layout::Rect)
+      badges = [] of Tuple(String, UInt64)
+      badged = [] of Tuple(String, Layout::Rect)
       modal = nil.as(Entity?)
       publish = uninitialized Proc(Entity, Garnet::Math::Mat4, Array(Entity), Array(Region), Bool, Bool, Float32, Nil)
       publish = ->(entity : Entity, parent : Garnet::Math::Mat4, path : Array(Entity), clips : Array(Region), visible : Bool, enabled : Bool, parent_scroll : Float32) do
@@ -303,9 +307,7 @@ module Garnet::UI
         if observer = entity[Bounds]?
           observed_bounds[observer] = visible ? Frame.clipped_bounds(region, width, height) : nil
         end
-        if visible && (anchor = entity[ElementId]?) && (bounds = Frame.clipped_bounds(region, width, height))
-          anchored << {anchor.id, bounds}
-        end
+        collect_attention(entity, region, visible, width, height, elements, badges, badged)
         if visible && (semantics = entity[Semantics]?) && (bounds = Frame.clipped_bounds(region, width, height))
           label = semantics.label || entity[Caption]?.try(&.label.text)
           focused = region.interaction.try(&.focused.get) || false
@@ -393,9 +395,9 @@ module Garnet::UI
         allowed = entries.select { |region| region.path.includes?(top) }.map(&.entity).to_set
         accessibility.select! { |entry| allowed.includes?(entry.entity) }
       end
-      attention.observe(anchored.map(&.[0]).to_set)
+      attention.observe(elements.map { |(id, fingerprint, _)| {id, fingerprint} }, badges)
       drawing = Scene.new.extract(entity)
-      overlay = attention.overlay(anchored, theme)
+      overlay = attention.overlay(elements.map { |(id, _, rect)| {id, rect} }, badged, theme)
       if overlay
         drawing = Graphics::Drawing.adopt([Graphics::PictureOp.new(drawing).as(Graphics::DrawingOp), Graphics::PictureOp.new(overlay)])
       end
@@ -406,6 +408,22 @@ module Garnet::UI
       end
       @bounds = observed_bounds.keys
       frame
+    end
+
+    # Notes *entity*'s element id, fingerprint and badge for `Attention`.
+    private def collect_attention(entity : Entity, region : Region, visible : Bool, width : Float32, height : Float32,
+                                  elements : Array(Tuple(String, UInt64?, Layout::Rect)), badges : Array(Tuple(String, UInt64)),
+                                  badged : Array(Tuple(String, Layout::Rect))) : Nil
+      badge = entity[Badge]?
+      element = entity[ElementId]?
+      return unless badge || element
+      badges << {badge.watch, badge.fingerprint.call} if badge
+      return unless visible && (bounds = Frame.clipped_bounds(region, width, height))
+      if element
+        fingerprint = entity[Bound]?.try(&.binding.fingerprint) || entity[Fingerprint]?.try(&.value)
+        elements << {element.id, fingerprint, bounds}
+      end
+      badged << {badge.watch, bounds} if badge
     end
 
     # Layout owns the scene placement, visibility and picture of UI nodes and
