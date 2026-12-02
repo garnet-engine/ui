@@ -66,8 +66,6 @@ module Garnet::UI
 
     private DIVIDER_WIDTH =  6_f32
     private RAIL_WIDTH    = 36_f32
-    private GUIDE_BORDER  = Border.new(2_f32, :primary)
-    private GUIDE_FILL    = Garnet::Color.new(0.31_f32, 0.62_f32, 0.88_f32, 0.27_f32)
     private CHEVRONS      = {
       DockSide::Left   => { {8, 0}, {2, 6}, {8, 12}, {10, 10}, {6, 6}, {10, 2} },
       DockSide::Right  => { {4, 0}, {10, 6}, {4, 12}, {2, 10}, {6, 6}, {2, 2} },
@@ -118,7 +116,7 @@ module Garnet::UI
     @collapsible_panels : Set(Symbol)
     @hide_collapsed_sidebars = false
     @guides = {} of Tabs => Guide
-    @attention = Set(Symbol).new
+    @badges = {} of Symbol => Badge
     @drag : TabDrag?
     @dragging = false
     @preview : Drop?
@@ -162,12 +160,23 @@ module Garnet::UI
       rebuild
     end
 
-    def request_attention(id : Symbol) : Bool
-      group = leaves(@layout).find { |tabs| tabs.panels.includes?(id) }
-      return false unless group && group.active != id
-      @attention.add(id)
-      decorate_tab(id, false)
-      true
+    # The `Garnet::Name` id of panel *id*'s tab.
+    def self.tab_anchor(id : Symbol) : String
+      "dock-tab:#{id}"
+    end
+
+    # The `Garnet::Name` id of the area showing panel *id*'s content.
+    def self.panel_anchor(id : Symbol) : String
+      "dock-panel:#{id}"
+    end
+
+    # Shows a dot on panel *id*'s tab while *fingerprint* differs from its
+    # value when the panel was last shown (see `Attention`): what the panel
+    # displays has changed since the user last looked.
+    def badge(id : Symbol, &fingerprint : -> UInt64) : Nil
+      raise ArgumentError.new("Unknown dock panel #{id}") unless @panels.has_key?(id)
+      @badges[id] = Badge.new(DockLayout.panel_anchor(id), &fingerprint)
+      @headers[id]?.try { |tab| tab << @badges[id] }
     end
 
     def select(id : Symbol) : Bool
@@ -408,13 +417,13 @@ module Garnet::UI
 
     private def tabs(group : Tabs, side : DockSide?) : Entity
       region = Widgets.panel(Style.new(layout: Layout::Style.new(grow: 1_f32, min_width: 0_f32, min_height: 0_f32, basis: 0_f32), clip: true))
-      region << BoxStyle.new(fill: :surface)
+      region << DockRegion.new
       bounds = Bounds.new
       @tab_bounds[group] = bounds
       region << bounds
       if @underlined_tabs
         bar = Widgets.panel(Style.new(layout: Layout::Style.new(direction: :row, padding: 3_f32, gap: 3_f32, align: :center, shrink: 0_f32)))
-        bar << BoxStyle.new(fill: :background, bottom: Border.new(1_f32, :border))
+        bar << TabBar.new
       else
         bar = Widgets.panel(Style.new(layout: Layout::Style.new(direction: :row, align: :center, shrink: 0_f32)))
       end
@@ -450,11 +459,15 @@ module Garnet::UI
         if content_style.layout.height.nil? && content_style.layout.grow.zero?
           panel.content << content_style.with_layout(content_style.layout.with_grow(1_f32))
         end
+        slot << Garnet::Name.new(DockLayout.panel_anchor(id))
         region << slot
         @mounted[id] = slot
         tab = Widgets.button(panel.title, Style.new(layout: Layout::Style.new(height: Layout::Length.points(30_f32), padding: 5_f32)))
-        tab << Foreground.new(:foreground)
+        tab << Tab.new
+        tab << UnderlinedTab.new if @underlined_tabs
         tab << Semantics.new(:tab)
+        tab << Garnet::Name.new(DockLayout.tab_anchor(id))
+        @badges[id]?.try { |badge| tab << badge }
         tab << Bounds.new
         tab << CursorHint.new(:hand, :move) if panel.repositionable
         tab_list << tab
@@ -488,14 +501,8 @@ module Garnet::UI
         height: Layout::Length.points(26_f32), padding: 6_f32, shrink: 0_f32)
       button = Widgets.button(style: Style.new(layout: layout, clip: true, rounded_clip: false))
       button << CursorHint.new(:hand)
+      button << DockToggle.new
       state = button[Interactive].state
-      scope = Scope.new
-      button << Retained.new(scope)
-      appearance = Signals::Computed(Tuple(Bool, Bool)).new { {state.hovered.get, state.pressed.get} }
-      scope.bind(appearance) do |(hovered, pressed)|
-        fill = pressed ? :border : (hovered ? :surface : nil)
-        button << BoxStyle.new(fill: fill, radius: 4_f32) unless button.dead?
-      end
       state.on(:click) do |event|
         event.defer { collapse(group.active, !group.collapsed.get); nil }
       end
@@ -533,7 +540,7 @@ module Garnet::UI
       layout = Layout::Style.new(width: Layout::Length.points(26_f32),
         height: Layout::Length.points(30_f32), padding: 7_f32, shrink: 0_f32)
       button = Widgets.button(style: Style.new(layout: layout))
-      button << BoxStyle.new(fill: :surface, radius: 3_f32)
+      button << DockCollapse.new
       button << CursorHint.new(:hand)
       button[Interactive].state.on(:click) do |event|
         event.defer { collapse(group.active, !group.collapsed.get); nil }
@@ -545,7 +552,6 @@ module Garnet::UI
     private def activate(group : Tabs, active : Symbol, *, expand = true) : Nil
       group.collapsed.set(false) if expand
       group.active = active
-      @attention.delete(active)
       collapsed = group.collapsed.get
       hide_tabs = false
       if control = @collapse_buttons[group]?
@@ -564,20 +570,13 @@ module Garnet::UI
       end
     end
 
+    # Marks a tab active (`Current`) or as the drop target of a dragged
+    # panel (`DropTarget`); stylesheets give those their look.
     private def decorate_tab(id : Symbol, active : Bool) : Nil
-      if (preview = @preview) && preview.side.center? && preview.panel == id
-        @headers[id] << BoxStyle.new(fill: :accent, border: GUIDE_BORDER)
-        return
-      end
-      if @underlined_tabs
-        @headers[id] << Foreground.new(active ? :foreground : :muted)
-        edge = (active || @attention.includes?(id)) ? Border.new(2_f32, :primary) : nil
-        @headers[id] << BoxStyle.new(fill: active ? :surface : nil, bottom: edge)
-        return
-      end
-      fill = active ? :accent : :surface
-      edge = @attention.includes?(id) ? Border.new(2_f32, :primary) : nil
-      @headers[id] << BoxStyle.new(fill: fill, bottom: edge)
+      tab = @headers[id]
+      target = !!((preview = @preview) && preview.side.center? && preview.panel == id)
+      StateSystem.mark(tab, DropTarget, target)
+      StateSystem.mark(tab, Current, active && !target)
     end
 
     private def bind_tab(tab : Entity, group : Tabs, id : Symbol) : Nil
@@ -631,11 +630,11 @@ module Garnet::UI
       height = side.top? || side.bottom? ? half : full
       guide.area << Style.new(layout: Layout::Style.new(width: width, height: height))
       if side.center?
-        guide.area.delete(BoxStyle)
+        StateSystem.mark(guide.area, DockGuide, false)
         guide.area << Semantics.new(:status, "Stack with #{@panels[target.panel].title.text}")
         decorate_tab(target.panel, target.panel == target.group.active)
       else
-        guide.area << BoxStyle.new(fill: GUIDE_FILL, border: GUIDE_BORDER)
+        StateSystem.mark(guide.area, DockGuide, true)
         guide.area << Semantics.new(:status, "Split #{side.to_s.downcase}")
       end
     end

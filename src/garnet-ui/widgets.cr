@@ -47,11 +47,11 @@ module Garnet::UI
     def self.menu(root : Entity, anchor : Entity, shown : Signals::State(Bool), actions : Indexable(MenuAction),
                   *, width = 160_f32) : Entity
       popup = popover(root, anchor, shown, width, {actions.size, 1}.max * 28_f32, modal: true)
-      popup << BoxStyle.new(fill: :popover, radius: 6_f32, border: Border.new(1_f32, :border))
+      popup << Popover.new
       popup << Semantics.new(:menu)
       actions.each do |entry|
         item = button(entry.label, control_style.with_enabled(entry.enabled))
-        item << Foreground.new(:foreground)
+        item << MenuItem.new
         item << Semantics.new(:menu_item)
         item[Interactive].state.on(:click) do |event|
           event.defer do
@@ -85,7 +85,7 @@ module Garnet::UI
         raise ArgumentError.new("Select requires distinct values and one label per value")
       end
       trigger = button(labels[(values.index(selected.get) || 0)], style)
-      trigger << Foreground.new(:foreground)
+      trigger << SelectTrigger.new
       trigger << Semantics.new(:combo_box)
       scope = Scope.new
       trigger << Retained.new(scope)
@@ -106,7 +106,7 @@ module Garnet::UI
       raise ArgumentError.new("Tooltip delay must be positive") unless delay > Time::Span.zero
       shown = Signals::State(Bool).new(false)
       tooltip = portal(root, popover(anchor, width, height), shown)
-      tooltip << BoxStyle.new(fill: :popover, radius: 4_f32)
+      tooltip << Tooltip.new
       tooltip << Semantics.new(:tooltip, text.text)
       tooltip << label(text)
       interaction = anchor[Interactive].state
@@ -129,7 +129,7 @@ module Garnet::UI
       layout = Layout::Style.new(width: Layout::Length.points(width), height: Layout::Length.points(height), absolute: true, padding: 7_f32)
       toast = panel(Style.new(layout: layout))
       toast << NoticeOverlay.new
-      toast << BoxStyle.new(fill: :surface, radius: 8_f32, border: Border.new(1_f32, :border))
+      toast << Toast.new
       toast << Semantics.new(:status, text.text)
       toast << label(text)
       portal(root, toast, shown)

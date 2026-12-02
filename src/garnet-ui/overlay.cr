@@ -101,7 +101,7 @@ module Garnet::UI
       node << CenterOverlay.new(backdrop)
       node << Modal.new
       node << Semantics.new(alert ? Role::AlertDialog : Role::Dialog, label)
-      node << BoxStyle.new(fill: :surface, radius: 8_f32)
+      node << Dialog.new
       node << Dismissible.new(dismiss_outside) { shown.set(false); nil }
       portal(root, node, shown)
     end

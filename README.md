@@ -274,6 +274,128 @@ checkboxes, switches, radio groups, sliders, tabs and collapsibles through
 ordinary typed signals and handlers. Use `corners: {tl, tr, br, bl}` for
 individual corner radii.
 
+## Stylesheets
+
+How elements look comes from stylesheets, which work like CSS but act on
+components. An element says what it is with **marker components**, like
+`Tooltip` or a game's own `Button` and `Danger`. **State components** such as
+`Hovered`, `Pressed`, `Focused`, `Disabled`, `Current`, `Changed` and
+`Badged` say what is happening to it. A rule adds the components it lists
+to every matching element that lacks them:
+
+```crystal
+sheet = U.stylesheet do
+  rule ".Button" { |style| style.box(fill: GREY, radius: 4).foreground(WHITE).spacing(padding: 6) }
+  rule(".Button:hovered", &.box(fill: BLUE, radius: 4))
+  rule(".Button.Danger", &.foreground(RED))
+  rule("#save", &.spacing(padding: 10))
+  rule(":changed", &.glow(ORANGE, width: 2, tint: 0.2, fades_with: U::Changed.name))
+end
+root << U::Styles.new(U::StyleSheet.standard + sheet)
+```
+
+**Selectors** are `Garnet::Selector`s from the ECS. `U.selector("#name.Component:state")`
+builds one at compile time:
+- `#name` matches a `Garnet::Name`.
+- `.Name` is a component type, resolved where the macro is used, so a typo
+  is a compile error.
+- `:state` is one of the UI states: `:hovered`, `:pressed`, `:focused`,
+  `:disabled`, `:current`, `:changed` and `:badged`.
+
+`U.stylesheet` lets `rule` take those strings, and `StyleSheet#rule` takes
+any `Garnet::Selector`.
+
+**What a rule adds.** Each builder call adds one component: `box`
+(`BoxStyle`), `foreground`, `spacing` (padding, gap and size over the
+`Style` layout), `glow` and `dot` (decorations drawn over the element), or
+`add` for any component. Values are plain values, with no theme lookups. A
+theme is just a stylesheet: `StyleSheet.standard(theme)`, `.dark` and
+`.light`.
+
+**Scope.** Put a sheet on an entity with `Styles`. It applies to that
+entity and its descendants. Sheets nest, with the inner one winning, and
+`isolated: true` stops outer sheets from applying.
+
+**Precedence.** The innermost sheet wins, then the most specific rule
+(names count most), then the later rule. A component set by hand is never
+touched: `ui.styles` only adds missing components, and replaces or removes
+the ones it added itself (recorded in `Styled`).
+
+**Cost.** Each `Styles` scope is followed by a `Garnet::SelectorTracker`,
+whose hooks note only changes to the component types its rules mention.
+Each frame restyles just the elements whose matches changed: one that
+gained or lost a marker or state, moved, or came under or left a sheet.
+When nothing like that happened, it does no work.
+
+**The built-in widgets** carry markers (`Popover`, `MenuItem`, `Tooltip`,
+`Toast`, `Dialog`, `Tab`, `UnderlinedTab`, `DockRegion`, `Pill`, `KeyCap`,
+`Avatar`, `Progress` and others), and dock tabs set `Current` and
+`DropTarget`. `StyleSheet.standard` gives them their look. `UI::Plugin`
+applies it unless the tree has its own `Styles`.
+
+## Systems
+
+The UI's per-frame work is done by ECS systems that `UI::Systems`
+installs in `PrepareRender`, before layout:
+
+| System | Does |
+|---|---|
+| `ui.states` | sets `Hovered`, `Pressed`, `Focused` and `Disabled` from interaction |
+| `ui.bindings` | brings `Bound` values up to date |
+| `ui.attention` | sets `Changed` (with an expiry) and `Badged` from the last layout |
+| `ui.styles` | applies stylesheets |
+
+`UI::Plugin` installs them along with layout. A host that lays out a
+`Root` itself installs `UI::Systems.new(root)` on the tree's world and
+calls `world.frame(seconds)` before `root.layout`. `Changed` is removed by
+`Garnet::Expiry` (`garnet-ecs/gameplay`), so it shares the world's clocks.
+
+## Attention and value bindings
+
+Both work by looking, not by being told, which matches the pull-based ECS
+underneath. Nothing has to report a change.
+
+**Value bindings** tie a control to a value that lives elsewhere, such as a
+game entity's component or a document property, in both directions.
+`ValueBinding(T)` takes a *revision* (a number that changes whenever the
+value may have, such as `Garnet::ComponentRef#revision`), a *read*, a *show*
+that updates the control, and optionally a *write* and an *editing* check.
+Put it on the element with `Bound`, and `ui.bindings` keeps it current:
+
+```crystal
+health = player.component_ref(Health)
+binding = U::ValueBinding(Int32).new(
+  revision: -> { health.revision || 0_u64 },
+  read: -> { health.get?.try(&.points) || 0 },
+  show: ->(points : Int32) { field.buffer.replace_all(points.to_s); nil },
+  write: ->(points : Int32) { health.set(Health.new(points)); nil },
+  editing: -> { control[U::Interactive].state.focused.get })
+control << U::Bound.new(binding)
+binding.write(12) # from the control's commit
+```
+
+A binding reads the value only when its revision moves, and shows it if it
+differs. While the control is being edited, the update waits. Writes go to
+the source and count as seen, so they don't bounce back.
+
+**Attention** marks what has changed since the user last saw it. Give an
+element a `Garnet::Name`, which works like an HTML id. Its fingerprint comes
+from its `Bound` value or from a `Fingerprint` (`Fingerprint.of(name)`).
+`Root#attention` remembers each id's fingerprint from when it was last
+visible (on screen, not clipped or scrolled away). When a visible element's
+fingerprint has changed, `ui.attention` gives it `Changed` for
+`attention.duration`. That covers a value changing in view and one that
+changed while hidden, in another mode, or not built yet. An element seen
+for the first time has nothing to compare with, so it isn't marked.
+
+A `Badge` gives its element `Badged` while the badge's fingerprint differs
+from its value when the element it watches was last visible.
+`DockLayout#badge(:console) { errors.size.to_u64 }` badges a dock tab until
+its panel is shown.
+
+What `Changed` and `Badged` look like is up to the stylesheet. The
+standard one draws a fading `:ring` glow and a `:primary` dot.
+
 ## Retained runtime and widgets
 
 Call `ui.advance(delta)` before layout to drive scope-owned timers and

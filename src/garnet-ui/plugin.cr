@@ -5,7 +5,11 @@ require "./gamepad"
 module Garnet::UI
   # Runs a retained UI tree inside a world.
   #
-  # Installs the `Root` and its `Router` as resources. Each frame, in
+  # Installs the `Root` and its `Router` as resources, and the UI systems
+  # (`Systems`: interaction states, value bindings, attention and
+  # stylesheets), which run in `PrepareRender` before layout. The tree gets
+  # `StyleSheet.standard` in its theme unless it brings its own `Styles`.
+  # Each frame, in
   # `PrepareRender` (system `ui.layout`), it advances retained scopes, lays the
   # tree out to `Scene::Screen`, presents the frame to the router and submits
   # its drawing to `Scene::RenderQueue` at *layer* (`RenderQueue::UI` by
@@ -63,6 +67,8 @@ module Garnet::UI
       entity << Scene::Components::ScreenSpace.new
       # Let `Scene::Components::ViewportAnchor` follow nodes carrying `Bounds`.
       Scene.register_screen_rect(Bounds) { |bounds| bounds.rect.get.try { |rect| {rect.x, rect.y, rect.width, rect.height} } }
+      # The standard look, unless the tree brings its own stylesheet.
+      entity << Styles.new(StyleSheet.standard(theme)) unless entity[Styles]?
       @root = Root.new(entity, theme)
       @router = Router.new
     end
@@ -72,6 +78,7 @@ module Garnet::UI
       @devices = devices
       world.add_resource(@root)
       world.add_resource(@router)
+      world.add_plugin(Systems.new(@root))
       @router.world = world
       world.resource(Scene::Screen) { Scene::Screen.new }
       world.resource(Scene::RenderQueue) { Scene::RenderQueue.new }
@@ -205,7 +212,7 @@ module Garnet::UI
       return true if command && @router.text_command(command, extend_selection: shift)
       return false unless press
       case key
-      when .tab?   then @router.tab(shift)
+      when .tab? then @router.tab(shift)
       when .enter?, .kp_enter?
         @router.activate
       when .space?

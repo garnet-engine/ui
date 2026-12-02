@@ -4,6 +4,10 @@ crystal: ">= 1.19.1"
 license: MIT
 description: Code-first scene/ECS flexbox UI and input routing
 dependencies:
+  # World, systems and Expiry (garnet-ecs/gameplay) for styles and attention.
+  garnet-ecs:
+    github: garnet-engine/ecs
+    branch: main
   garnet-input:
     github: garnet-engine/input
     branch: main

@@ -28,7 +28,7 @@ module Garnet::UI
       node << results
       items = actions.map do |action|
         item = button(action.label, control_style.with_enabled(action.enabled))
-        item << Foreground.new(:foreground)
+        item << MenuItem.new
         item << Semantics.new(:menu_item)
         item[Interactive].state.on(:click) do |event|
           event.defer do
@@ -64,9 +64,8 @@ module Garnet::UI
         height: Layout::Length.points(row_height), padding: 3_f32), clip: true)
       columns.each_with_index do |column, index|
         header = button(Label.new(column.title, family, 15_f32), cell_style)
-        header << Foreground.new(:foreground)
+        header << TableHeader.new
         header << Semantics.new(:column_header)
-        header << BoxStyle.new(fill: :accent)
         header[Interactive].state.on(:click) do |event|
           event.defer do
             ascending = sort_index == index ? !ascending : true
@@ -95,7 +94,7 @@ module Garnet::UI
         columns.each do |column|
           cell = panel(cell_style)
           cell << Semantics.new(:cell)
-          cell << Foreground.new(:foreground)
+          cell << TableCell.new
           scope.bind(record) do |value|
             cell << Caption.new(Label.new(column.text.call(value), family, 14_f32))
           end

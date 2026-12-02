@@ -71,10 +71,19 @@ module Garnet::UI
     protected getter entries : Array(Region)
     protected getter root : Entity
     protected getter modal : Entity?
+    # The `Attention` decorations drawn over the UI, already part of `#drawing`.
+    # The `Glow` and `Dot` decorations drawn over the UI, already part of `#drawing`.
+    getter decorations : Graphics::Drawing?
+    # The visible elements with an `Garnet::Name`: entity, id, fingerprint and bounds.
+    getter elements : Array(Tuple(Entity, String, UInt64?, Layout::Rect))
+    # Every element with a `Badge` (visible or not), with its current fingerprint.
+    getter badges : Array(Tuple(Entity, Badge, UInt64))
 
     def initialize(@root, @drawing, @entries, @boxes : Hash(Entity, Layout::Rect), @width, @height,
                    @scroll_limits = {} of Entity => Float32, @accessibility = [] of AccessibilityNode,
-                   @modal : Entity? = nil)
+                   @modal : Entity? = nil, @decorations : Graphics::Drawing? = nil,
+                   @elements = [] of Tuple(Entity, String, UInt64?, Layout::Rect),
+                   @badges = [] of Tuple(Entity, Badge, UInt64))
     end
 
     # Returns the layout box for *entity*, raising `KeyError` if it is absent.
@@ -180,6 +189,11 @@ module Garnet::UI
   class Root
     getter entity : Entity
     property theme : Theme
+    # What elements looked like when last seen; see `Attention`.
+    getter attention = Attention.new
+    # The frame laid out most recently.
+    getter frame : Frame?
+    @fading = false
     @owned = [] of Interaction
     @scopes = [] of Scope
     @clips = {} of Entity => Graphics::Primitive
@@ -193,7 +207,7 @@ module Garnet::UI
 
     # Reports whether retained scopes found in the last layout or advance have clock work.
     def needs_frame? : Bool
-      @scopes.any?(&.needs_frame?)
+      @scopes.any?(&.needs_frame?) || @fading
     end
 
     # Advances retained scopes by a nonnegative *delta* and closes removed scopes.
@@ -253,7 +267,7 @@ module Garnet::UI
         children = entity.children.reject(&.dead?).map { |child| build.call(child, depth + 1) }
         label = entity[Caption]?.try(&.label)
         measure = label.try { |value| ->(constraints : Layout::Constraints) { value.measure(constraints) } }
-        node = Layout::Node.new(style.layout, children, measure)
+        node = Layout::Node.new(layout_of(entity, style), children, measure)
         mapping[entity] = node
         node
       end
@@ -264,6 +278,9 @@ module Garnet::UI
       accessibility = [] of AccessibilityNode
       scroll_limits = {} of Entity => Float32
       observed_bounds = {} of Bounds => Layout::Rect?
+      elements = [] of Tuple(Entity, String, UInt64?, Layout::Rect)
+      badges = [] of Tuple(Entity, Badge, UInt64)
+      decorated = [] of Tuple(Entity, Layout::Rect)
       modal = nil.as(Entity?)
       publish = uninitialized Proc(Entity, Garnet::Math::Mat4, Array(Entity), Array(Region), Bool, Bool, Float32, Nil)
       publish = ->(entity : Entity, parent : Garnet::Math::Mat4, path : Array(Entity), clips : Array(Region), visible : Bool, enabled : Bool, parent_scroll : Float32) do
@@ -281,7 +298,7 @@ module Garnet::UI
                 (entity[Scene::Components::Transform]?.try(&.matrix) || Garnet::Math::Mat4.identity)
         path = path + [entity]
         modal = entity if visible && enabled && entity[Modal]?
-        inset = style.layout.padding + style.layout.border
+        inset = layout_of(entity, style).padding + style.layout.border
         content_width = box.width - 2 * inset
         edit = entity[Editable]?.try(&.field)
         selected = entity[Selected]?
@@ -297,6 +314,7 @@ module Garnet::UI
         if observer = entity[Bounds]?
           observed_bounds[observer] = visible ? Frame.clipped_bounds(region, width, height) : nil
         end
+        collect_attention(entity, region, visible, width, height, elements, badges, decorated)
         if visible && (semantics = entity[Semantics]?) && (bounds = Frame.clipped_bounds(region, width, height))
           label = semantics.label || entity[Caption]?.try(&.label.text)
           focused = region.interaction.try(&.focused.get) || false
@@ -384,13 +402,69 @@ module Garnet::UI
         allowed = entries.select { |region| region.path.includes?(top) }.map(&.entity).to_set
         accessibility.select! { |entry| allowed.includes?(entry.entity) }
       end
-      frame = Frame.new(entity, Scene.new.extract(entity), entries, boxes, width, height, scroll_limits, accessibility, modal)
+      drawing = Scene.new.extract(entity)
+      overlay = decorate(decorated)
+      if overlay
+        drawing = Graphics::Drawing.adopt([Graphics::PictureOp.new(drawing).as(Graphics::DrawingOp), Graphics::PictureOp.new(overlay)])
+      end
+      frame = Frame.new(entity, drawing, entries, boxes, width, height, scroll_limits, accessibility, modal, overlay, elements, badges)
+      @frame = frame
       Signals.batch do
         (@bounds - observed_bounds.keys).each { |observer| observer.rect.set(nil) }
         observed_bounds.each { |observer, rect| observer.rect.set(rect) }
       end
       @bounds = observed_bounds.keys
       frame
+    end
+
+    # *entity*'s layout, with its `Spacing` in place.
+    private def layout_of(entity : Entity, style : Style) : Layout::Style
+      entity[Spacing]?.try(&.apply(style.layout)) || style.layout
+    end
+
+    # Notes *entity*'s element id, fingerprint and badge for the attention
+    # system, and its decorations for `#decorate`.
+    private def collect_attention(entity : Entity, region : Region, visible : Bool, width : Float32, height : Float32,
+                                  elements : Array(Tuple(Entity, String, UInt64?, Layout::Rect)),
+                                  badges : Array(Tuple(Entity, Badge, UInt64)), decorated : Array(Tuple(Entity, Layout::Rect))) : Nil
+      badge = entity[Badge]?
+      badges << {entity, badge, badge.fingerprint.call} if badge
+      element = entity[Garnet::Name]?
+      decorates = entity[Glow]? || entity[Dot]?
+      return unless element || decorates
+      return unless visible && (bounds = Frame.clipped_bounds(region, width, height))
+      if element
+        fingerprint = entity[Bound]?.try(&.binding.fingerprint) || entity[Fingerprint]?.try(&.value)
+        elements << {entity, element.value, fingerprint, bounds}
+      end
+      decorated << {entity, bounds} if decorates
+    end
+
+    # Draws the `Glow` and `Dot` decorations of visible elements over the UI.
+    private def decorate(decorated : Array(Tuple(Entity, Layout::Rect))) : Graphics::Drawing?
+      @fading = false
+      return if decorated.empty?
+      Graphics::Drawing.record do |canvas|
+        decorated.each do |(entity, rect)|
+          if glow = entity[Glow]?
+            strength = 1_f32
+            if fades = glow.fades_with
+              @fading = true
+              progress = entity[Garnet::Expiry]?.try(&.progress(fades)) || 0.0
+              strength = ((1.0 - progress) ** 2).to_f32
+            end
+            outline = Vector::Path.build do |pen|
+              pen.round_rect(rect.x + 1, rect.y + 1, {rect.width - 2, 0_f32}.max, {rect.height - 2, 0_f32}.max, glow.radius)
+            end
+            canvas.fill(outline, glow.color.with_alpha(glow.color.alpha * glow.tint * strength))
+            canvas.stroke(outline, glow.color.with_alpha(glow.color.alpha * strength), Vector::Stroke.new(width: glow.width.to_f64))
+          end
+          if dot = entity[Dot]?
+            center_x, center_y = rect.x + rect.width - dot.radius - dot.inset, rect.y + dot.radius + dot.inset
+            canvas.fill(Vector::Path.build { |pen| pen.circle(center_x, center_y, dot.radius) }, dot.color)
+          end
+        end
+      end
     end
 
     # Layout owns the scene placement, visibility and picture of UI nodes and
