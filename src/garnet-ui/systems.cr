@@ -56,79 +56,84 @@ module Garnet::UI
     end
   end
 
-  # Applies each `Styles` sheet to its entity and descendants: every
-  # component the matching rules call for is added when missing, and
+  # Applies each `Styles` sheet to its entity and descendants. Every
+  # component the matching rules call for is added when missing, and the
   # components the sheet added are replaced or removed as matches change.
   # Components set any other way are left alone.
-  module StyleSystem
-    private record Scope, sheet : StyleSheet, depth : Int32
+  #
+  # Matching is a `Garnet::SelectorTracker` per `Styles`, so each frame
+  # restyles only the elements whose matches changed: something gained or
+  # lost a marker or state, moved, or came under or left a sheet. The
+  # cascade is per element: the sheets over it from outermost to innermost
+  # (stopping at an isolated one), each sheet's rules least specific first,
+  # later components of a type replacing earlier ones.
+  class StyleSystem
+    private record Scope, sheet : StyleSheet, tracker : Garnet::SelectorTracker(Array(StyleValue))
 
-    def self.run(world : World) : Nil
-      roots = [] of Entity
-      world.query(Styles) { |entity, _| roots << entity }
-      roots.each do |entity|
-        apply(entity) unless styled_ancestor?(entity)
+    @scopes = {} of Entity => Scope
+
+    def run(world : World) : Nil
+      present = {} of Entity => Styles
+      world.query(Styles) { |entity, styles| present[entity] = styles }
+      restyle = Set(Entity).new
+      @scopes.reject! do |entity, scope|
+        next false if present[entity]?.try(&.sheet).same?(scope.sheet)
+        scope.tracker.each_matched { |member, _| restyle << member }
+        scope.tracker.close
+        true
       end
+      present.each do |entity, styles|
+        scope = @scopes[entity]? || begin
+          rules = styles.sheet.rules.map { |rule| {rule.selector, rule.values} }
+          @scopes[entity] = Scope.new(styles.sheet, Garnet::SelectorTracker(Array(StyleValue)).new(world, entity, rules))
+        end
+        restyle.concat(scope.tracker.update)
+      end
+      restyle.each { |entity| style(entity) }
     end
 
-    # Styles the subtree under *entity* by the `Styles` on it and its
-    # descendants (the sheets of its ancestors don't apply).
-    def self.apply(entity : Entity) : Nil
-      visit(entity, [] of Scope)
+    # Stops every tracker.
+    def close : Nil
+      @scopes.each_value(&.tracker.close)
+      @scopes.clear
     end
 
-    private def self.styled_ancestor?(entity : Entity) : Bool
-      node = entity.parent
+    # The components the rules over *entity* call for, by type.
+    private def wanted(entity : Entity) : Hash(String, StyleValue)
+      scopes = [] of Scope
+      node = entity
       while node
-        return true if node[Styles]?
+        if node[Styles]? && (scope = @scopes[node]?)
+          scopes << scope
+          break if node[Styles].isolated?
+        end
         node = node.parent
       end
-      false
-    end
-
-    private def self.visit(entity : Entity, scopes : Array(Scope)) : Nil
-      return if entity.dead?
-      if styles = entity[Styles]?
-        scope = Scope.new(styles.sheet, scopes.size)
-        scopes = styles.isolated? ? [scope] : scopes + [scope]
-      end
-      style(entity, scopes)
-      entity.children.each { |child| visit(child, scopes) }
-    end
-
-    # The components the matching rules call for, by type, with the
-    # innermost sheet, then the most specific rule, then the latest, winning.
-    private def self.wanted(entity : Entity, scopes : Array(Scope)) : Hash(String, StyleValue)
-      matched = [] of Tuple(Int32, Int32, Int32, StyleSheet::Rule)
-      scopes.each do |scope|
-        scope.sheet.rules.each do |rule|
-          matched << {scope.depth, rule.selector.specificity, rule.order, rule} if rule.selector.matches?(entity)
-        end
-      end
       values = {} of String => StyleValue
-      matched.sort_by! { |(depth, specificity, order, _)| {depth, specificity, order} }
-      matched.each { |(_, _, _, rule)| rule.values.each { |value| values[value.type] = value } }
+      scopes.reverse_each do |over|
+        over.tracker.matches(entity).each { |rule| rule.value.each { |value| values[value.type] = value } }
+      end
       values
     end
 
-    private def self.style(entity : Entity, scopes : Array(Scope)) : Nil
+    private def style(entity : Entity) : Nil
+      return if entity.dead?
+      wanted = wanted(entity)
       styled = entity[Styled]?
-      return if scopes.empty? && styled.nil?
-      wanted = scopes.empty? ? {} of String => StyleValue : wanted(entity, scopes)
+      return if wanted.empty? && styled.nil?
       applied = styled.try(&.applied) || {} of String => StyleValue
-      before = applied.size
       wanted.each { |type, value| place(entity, type, value, applied) }
       applied.reject! do |type, owned|
         next false if wanted.has_key?(type)
         owned.remove.call(entity) if owned.get.call(entity) == owned.value
         true
       end
-      entity << Styled.new(applied) if styled.nil? && (applied.size > 0 || before > 0)
+      entity << Styled.new(applied) if styled.nil? && !applied.empty?
     end
 
     # Puts *value* on *entity* unless it is there already or a component
     # of its type was set some other way.
-    private def self.place(entity : Entity, type : String, value : StyleValue, applied : Hash(String, StyleValue)) : Nil
+    private def place(entity : Entity, type : String, value : StyleValue, applied : Hash(String, StyleValue)) : Nil
       current = value.get.call(entity)
       return if current && current == value.value
       owned = applied[type]?
@@ -160,7 +165,8 @@ module Garnet::UI
       schedule.add(:prepare_render, -400, name: "ui.states") { |scheduled, _| StateSystem.run(scheduled) }
       schedule.add(:prepare_render, -300, name: "ui.bindings") { |scheduled, _| BindingSystem.run(scheduled) }
       schedule.add(:prepare_render, -200, name: "ui.attention") { |_, seconds| AttentionSystem.run(@root, seconds.to_f64.seconds) }
-      schedule.add(:prepare_render, -100, name: "ui.styles") { |scheduled, _| StyleSystem.run(scheduled) }
+      styles = StyleSystem.new
+      schedule.add(:prepare_render, -100, name: "ui.styles") { |scheduled, _| styles.run(scheduled) }
     end
   end
 end

@@ -1,6 +1,6 @@
 module Garnet::UI
   # Marker components the built-in widgets carry, so stylesheets can style
-  # them by kind (`.Tooltip`, `.Tab.UnderlinedTab:selected`):
+  # them by kind (`.Tooltip`, `.Tab.UnderlinedTab:current`):
   #
   # | Marker | On |
   # |---|---|
@@ -47,14 +47,14 @@ module Garnet::UI
         rule(".DockRegion", &.box(fill: surface))
         rule(".TabBar", &.box(fill: background, bottom: edge))
         rule ".Tab" { |style| style.foreground(foreground).box(fill: surface) }
-        rule(".Tab:selected", &.box(fill: accent))
+        rule(".Tab:current", &.box(fill: accent))
         rule ".Tab.UnderlinedTab" { |style| style.foreground(muted).box }
-        rule ".Tab.UnderlinedTab:selected" { |style| style.foreground(foreground).box(fill: surface, bottom: Border.new(2_f32, primary)) }
+        rule ".Tab.UnderlinedTab:current" { |style| style.foreground(foreground).box(fill: surface, bottom: Border.new(2_f32, primary)) }
         rule(".Tab.DropTarget", &.box(fill: accent, border: Border.new(2_f32, primary)))
         rule(".Tab.UnderlinedTab.DropTarget", &.box(fill: accent, border: Border.new(2_f32, primary)))
         rule(".DockToggle", &.box(radius: 4_f32))
-        rule(".DockToggle:hover", &.box(fill: surface, radius: 4_f32))
-        rule(".DockToggle:active", &.box(fill: border, radius: 4_f32))
+        rule(".DockToggle:hovered", &.box(fill: surface, radius: 4_f32))
+        rule(".DockToggle:pressed", &.box(fill: border, radius: 4_f32))
         rule(".DockCollapse", &.box(fill: surface, radius: 3_f32))
         rule(".DockGuide", &.box(fill: guide, border: Border.new(2_f32, primary)))
         rule(":changed", &.glow(ring, width: 2, tint: 0.22, radius: 4, fades_with: Changed.name))

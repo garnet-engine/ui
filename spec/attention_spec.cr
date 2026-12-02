@@ -54,7 +54,7 @@ describe AttentionUI::Attention do
   it "marks an element Changed when its fingerprint changed in view, and the stylesheet makes it glow" do
     root = AttentionUI::Widgets.panel
     row = S.sized(20_f32)
-    row << AttentionUI::ElementId.new("node:rotor")
+    row << Garnet::Name.new("node:rotor")
     row << AttentionUI::Fingerprint.of("Rotor")
     root << row
     world, view = S.setup(root)
@@ -86,7 +86,7 @@ describe AttentionUI::Attention do
     filler = S.sized(30_f32, display: false)
     viewport << filler
     row = S.sized(30_f32)
-    row << AttentionUI::ElementId.new("row:speed")
+    row << Garnet::Name.new("row:speed")
     row << AttentionUI::Fingerprint.of(1)
     viewport << row
     root << viewport
@@ -117,7 +117,7 @@ describe AttentionUI::Attention do
     tab = S.sized(20_f32)
     tab << AttentionUI::Badge.new("mode:code") { revision }
     area = S.sized(50_f32, display: false)
-    area << AttentionUI::ElementId.new("mode:code")
+    area << Garnet::Name.new("mode:code")
     root << tab
     root << area
     world, view = S.setup(root)
@@ -142,7 +142,7 @@ describe AttentionUI::Attention do
   it "looks however the stylesheet says" do
     root = AttentionUI::Widgets.panel
     row = S.sized(20_f32)
-    row << AttentionUI::ElementId.new("row")
+    row << Garnet::Name.new("row")
     row << AttentionUI::Fingerprint.of(1)
     root << row
     red = Garnet::Color.new(1_f32, 0_f32, 0_f32, 1_f32)
@@ -213,7 +213,7 @@ describe AttentionUI::ValueBinding do
       write: ->(points : Int32) { health.set(S::Health.new(points)); nil },
       editing: -> { editing })
     label << AttentionUI::Bound.new(binding)
-    label << AttentionUI::ElementId.new("field:player/health")
+    label << Garnet::Name.new("field:player/health")
     S.frame(world, view)
 
     # The game changes the value: the next frame shows it, and then it glows.

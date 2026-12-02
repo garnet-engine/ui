@@ -286,7 +286,7 @@ to every matching element that lacks them:
 ```crystal
 sheet = U.stylesheet do
   rule ".Button" { |style| style.box(fill: GREY, radius: 4).foreground(WHITE).spacing(padding: 6) }
-  rule(".Button:hover", &.box(fill: BLUE, radius: 4))
+  rule(".Button:hovered", &.box(fill: BLUE, radius: 4))
   rule(".Button.Danger", &.foreground(RED))
   rule("#save", &.spacing(padding: 10))
   rule(":changed", &.glow(ORANGE, width: 2, tint: 0.2, fades_with: U::Changed.name))
@@ -294,17 +294,16 @@ end
 root << U::Styles.new(U::StyleSheet.standard + sheet)
 ```
 
-**Selectors.** `U.selector("#id.Component:state")` turns a CSS-style string
-into a `Selector` at compile time:
-- `#id` matches an `ElementId`.
+**Selectors** are `Garnet::Selector`s from the ECS. `U.selector("#name.Component:state")`
+builds one at compile time:
+- `#name` matches a `Garnet::Name`.
 - `.Name` is a component type, resolved where the macro is used, so a typo
   is a compile error.
-- `:state` is one of `hover`, `active`, `focus`, `disabled`, `current`
-  (also `selected` and `checked`), `changed` and `badged`.
+- `:state` is one of the UI states: `:hovered`, `:pressed`, `:focused`,
+  `:disabled`, `:current`, `:changed` and `:badged`.
 
-`U.stylesheet` lets `rule` take those strings. `StyleSheet#rule` takes a
-`Selector`, or build one directly with
-`Selector.new(id:, components: {A, B}, states: {U::Hovered})`.
+`U.stylesheet` lets `rule` take those strings, and `StyleSheet#rule` takes
+any `Garnet::Selector`.
 
 **What a rule adds.** Each builder call adds one component: `box`
 (`BoxStyle`), `foreground`, `spacing` (padding, gap and size over the
@@ -317,11 +316,16 @@ theme is just a stylesheet: `StyleSheet.standard(theme)`, `.dark` and
 entity and its descendants. Sheets nest, with the inner one winning, and
 `isolated: true` stops outer sheets from applying.
 
-**Precedence.** The innermost sheet wins, then the most specific rule (ids
-count most), then the later rule. A component set by hand is never touched:
-the `ui.styles` system only adds missing components, and replaces or removes
-the ones it added itself (recorded in `Styled`). It runs every frame, so
-when a marker or state changes, the look follows.
+**Precedence.** The innermost sheet wins, then the most specific rule
+(names count most), then the later rule. A component set by hand is never
+touched: `ui.styles` only adds missing components, and replaces or removes
+the ones it added itself (recorded in `Styled`).
+
+**Cost.** Each `Styles` scope is followed by a `Garnet::SelectorTracker`,
+whose hooks note only changes to the component types its rules mention.
+Each frame restyles just the elements whose matches changed: one that
+gained or lost a marker or state, moved, or came under or left a sheet.
+When nothing like that happened, it does no work.
 
 **The built-in widgets** carry markers (`Popover`, `MenuItem`, `Tooltip`,
 `Toast`, `Dialog`, `Tab`, `UnderlinedTab`, `DockRegion`, `Pill`, `KeyCap`,
@@ -375,7 +379,7 @@ differs. While the control is being edited, the update waits. Writes go to
 the source and count as seen, so they don't bounce back.
 
 **Attention** marks what has changed since the user last saw it. Give an
-element an `ElementId`, which works like an HTML id. Its fingerprint comes
+element a `Garnet::Name`, which works like an HTML id. Its fingerprint comes
 from its `Bound` value or from a `Fingerprint` (`Fingerprint.of(name)`).
 `Root#attention` remembers each id's fingerprint from when it was last
 visible (on screen, not clipped or scrolled away). When a visible element's

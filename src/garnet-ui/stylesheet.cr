@@ -1,9 +1,9 @@
 module Garnet::UI
   # States the UI systems keep on elements, for stylesheets to match with
-  # `:hover`, `:active`, `:focus`, `:disabled`, `:current` (also
-  # `:selected` and `:checked`), `:changed` and `:badged`. `ui.states` sets
-  # the first four from interaction, widgets set `Current` (an active tab),
-  # and `ui.attention` sets `Changed` and `Badged`.
+  # `:hovered`, `:pressed`, `:focused`, `:disabled`, `:current`, `:changed`
+  # and `:badged`. `ui.states` sets the first four from interaction,
+  # widgets set `Current` (an active tab), and `ui.attention` sets
+  # `Changed` and `Badged`.
   struct Hovered < Garnet::Component
   end
 
@@ -73,50 +73,6 @@ module Garnet::UI
     end
   end
 
-  # Which elements a stylesheet rule applies to: an `ElementId`, component
-  # types the element must have (marker components such as `Button` and
-  # `Danger`) and states (such as `Hovered`), each optional. Write one with
-  # `UI.selector("#save.Button.Danger:hover")`, or directly:
-  #
-  # ```
-  # UI::Selector.new(id: "save", components: {Button, Danger}, states: {Hovered})
-  # ```
-  struct Selector
-    # One required component type, with a test for it.
-    record Requirement, type : String, present : Proc(Garnet::Entity, Bool)
-
-    getter id : String?
-    getter requirements : Array(Requirement)
-
-    def self.new(*, id : String? = nil, components : C = Tuple.new, states : S = Tuple.new) : self forall C, S
-      requirements = [] of Requirement
-      {% for type in C.type_vars + S.type_vars %}
-        requirements << Requirement.new({{ type.instance }}.name, ->(entity : Garnet::Entity) { !entity[{{ type.instance }}]?.nil? })
-      {% end %}
-      new(id, requirements)
-    end
-
-    def initialize(@id : String?, @requirements : Array(Requirement))
-    end
-
-    # Ids count most, then each component or state, as in CSS.
-    def specificity : Int32
-      (@id ? 100 : 0) + @requirements.size * 10
-    end
-
-    def matches?(entity : Garnet::Entity) : Bool
-      if id = @id
-        return false unless entity[ElementId]?.try(&.id) == id
-      end
-      @requirements.all?(&.present.call(entity))
-    end
-
-    def to_s(io : IO) : Nil
-      @id.try { |value| io << '#' << value }
-      @requirements.each { |requirement| io << '.' << requirement.type.split("::").last }
-    end
-  end
-
   # One component a stylesheet rule puts on matching elements, with how to
   # read and remove that component type.
   record StyleValue, type : String, value : Garnet::Component, get : Proc(Garnet::Entity, Garnet::Component?),
@@ -173,19 +129,19 @@ module Garnet::UI
   # ```
   # sheet = UI.stylesheet do
   #   rule ".Button" { |style| style.box(fill: SURFACE, radius: 4).spacing(padding: 4) }
-  #   rule(".Button:hover", &.box(fill: ACCENT, radius: 4))
+  #   rule(".Button:hovered", &.box(fill: ACCENT, radius: 4))
   #   rule(".Button.Danger", &.foreground(RED))
   # end
   # ```
   class StyleSheet
-    record Rule, selector : Selector, values : Array(StyleValue), order : Int32
+    record Rule, selector : Garnet::Selector, values : Array(StyleValue), order : Int32
 
     getter rules = [] of Rule
 
     # Adds a rule giving elements matched by *selector* the components the
     # block adds to its builder. Later rules win over earlier ones of the
     # same specificity.
-    def rule(selector : Selector, & : StyleBuilder ->) : self
+    def rule(selector : Garnet::Selector, & : StyleBuilder ->) : self
       builder = StyleBuilder.new
       yield builder
       @rules << Rule.new(selector, builder.values, @rules.size)
@@ -220,44 +176,21 @@ module Garnet::UI
     end
   end
 
-  # A `Selector` from a CSS-style string: `#id` an `ElementId`, `.Name` a
-  # component type (resolved where the macro is used, so `.Button` is
-  # `Button` in scope, and a typo is a compile error), and `:state` one of
-  # `hover`, `active`/`pressed`, `focus`, `disabled`, `current`/`selected`/`checked`,
-  # `changed` and `badged`.
+  # A `Garnet::Selector` from a CSS-style string (see `Garnet.selector`),
+  # with the UI's states: `:hovered`, `:pressed`, `:focused`, `:disabled`,
+  # `:current`, `:changed` and `:badged`.
   #
   # ```
-  # UI.selector("#save.Button.Danger:hover")
+  # UI.selector("#save.Button.Danger:hovered")
   # ```
   macro selector(text)
-    {% parts = text.gsub(/(?<!:)([#.]|:(?!:))/, " \\1").split(" ").reject(&.empty?) %}
-    {% id = nil %}
-    {% components = [] of String %}
-    {% states = [] of String %}
-    {% state_types = {"hover" => "Hovered", "active" => "Pressed", "pressed" => "Pressed", "focus" => "Focused",
-                      "disabled" => "Disabled", "current" => "Current", "selected" => "Current", "checked" => "Current",
-                      "changed" => "Changed", "badged" => "Badged"} %}
-    {% for part in parts %}
-      {% if part.starts_with?("#") %}
-        {% id = part[1..-1] %}
-      {% elsif part.starts_with?(".") %}
-        {% components << part[1..-1] %}
-      {% elsif part.starts_with?(":") %}
-        {% state = state_types[part[1..-1]] %}
-        {% raise "Unknown state #{part} in selector #{text}; use :hover, :active, :focus, :disabled, :current, :changed or :badged" unless state %}
-        {% states << "::Garnet::UI::#{state.id}" %}
-      {% else %}
-        {% raise "Expected #id, .Component or :state in selector #{text}, got #{part}" %}
-      {% end %}
-    {% end %}
-    ::Garnet::UI::Selector.new(id: {{ id }},
-      components: {% if components.empty? %}Tuple.new{% else %}{ {{ components.join(", ").id }}, }{% end %},
-      states: {% if states.empty? %}Tuple.new{% else %}{ {{ states.join(", ").id }}, }{% end %})
+    ::Garnet.selector({{ text }}, ::Garnet::UI)
   end
 
   # Builds a `StyleSheet`. Inside the block, `rule "selector" { |style| ... }`
   # takes a CSS-style selector string (see `UI.selector`) and
-  # `rule selector { |style| ... }` a `Selector`; other code runs as written.
+  # `rule selector { |style| ... }` a `Garnet::Selector`; other code runs
+  # as written.
   macro stylesheet(&block)
     %sheet = ::Garnet::UI::StyleSheet.new
     {% nodes = block.body.is_a?(Expressions) ? block.body.expressions : [block.body] %}

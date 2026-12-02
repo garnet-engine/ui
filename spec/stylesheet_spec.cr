@@ -33,7 +33,7 @@ module StyleSheetSpec
   def self.sheet : StyleUI::StyleSheet
     StyleUI.stylesheet do
       rule ".Button" { |style| style.box(fill: GREY).foreground(GREEN) }
-      rule(".Button:hover", &.box(fill: BLUE))
+      rule(".Button:hovered", &.box(fill: BLUE))
       rule(".Button.Danger", &.foreground(RED))
       rule("#save", &.spacing(padding: 9))
     end
@@ -43,22 +43,22 @@ end
 private alias S = StyleSheetSpec
 
 describe "UI.selector" do
-  it "turns CSS-style strings into selectors with real types" do
-    selector = StyleUI.selector("#save.StyleSheetSpec::Button.StyleSheetSpec::Danger:hover")
-    selector.id.should eq("save")
+  it "builds Garnet selectors with the UI states" do
+    selector = StyleUI.selector("#save.StyleSheetSpec::Button.StyleSheetSpec::Danger:hovered")
+    selector.name.should eq("save")
     selector.requirements.map(&.type).should eq([S::Button.name, S::Danger.name, StyleUI::Hovered.name])
     selector.specificity.should eq(130)
-    StyleUI.selector(":selected").requirements.map(&.type).should eq([StyleUI::Current.name])
+    StyleUI.selector(":current").requirements.map(&.type).should eq([StyleUI::Current.name])
     StyleUI.selector(".StyleUI::Dialog").requirements.map(&.type).should eq([StyleUI::Dialog.name])
 
     entity = Garnet::Entity.new
     entity << S::Button.new
-    entity << StyleUI::ElementId.new("save")
+    entity << Garnet::Name.new("save")
     selector.matches?(entity).should be_false
     entity << S::Danger.new
     entity << StyleUI::Hovered.new
     selector.matches?(entity).should be_true
-    StyleUI::Selector.new(components: {S::Button}).matches?(entity).should be_true
+    Garnet::Selector.new(components: {S::Button}).matches?(entity).should be_true
   end
 end
 
@@ -138,7 +138,7 @@ describe StyleUI::StyleSheet do
     root << StyleUI::Styles.new(S.sheet)
     button = StyleUI::Widgets.button(StyleUI::Label.new("Save", family))
     button << S::Button.new
-    button << StyleUI::ElementId.new("save")
+    button << Garnet::Name.new("save")
     root << button
     world, view = S.world_with(root)
     router = StyleUI::Router.new

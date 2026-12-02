@@ -74,7 +74,7 @@ module Garnet::UI
     # The `Attention` decorations drawn over the UI, already part of `#drawing`.
     # The `Glow` and `Dot` decorations drawn over the UI, already part of `#drawing`.
     getter decorations : Graphics::Drawing?
-    # The visible elements with an `ElementId`: entity, id, fingerprint and bounds.
+    # The visible elements with an `Garnet::Name`: entity, id, fingerprint and bounds.
     getter elements : Array(Tuple(Entity, String, UInt64?, Layout::Rect))
     # Every element with a `Badge` (visible or not), with its current fingerprint.
     getter badges : Array(Tuple(Entity, Badge, UInt64))
@@ -429,13 +429,13 @@ module Garnet::UI
                                   badges : Array(Tuple(Entity, Badge, UInt64)), decorated : Array(Tuple(Entity, Layout::Rect))) : Nil
       badge = entity[Badge]?
       badges << {entity, badge, badge.fingerprint.call} if badge
-      element = entity[ElementId]?
+      element = entity[Garnet::Name]?
       decorates = entity[Glow]? || entity[Dot]?
       return unless element || decorates
       return unless visible && (bounds = Frame.clipped_bounds(region, width, height))
       if element
         fingerprint = entity[Bound]?.try(&.binding.fingerprint) || entity[Fingerprint]?.try(&.value)
-        elements << {entity, element.id, fingerprint, bounds}
+        elements << {entity, element.value, fingerprint, bounds}
       end
       decorated << {entity, bounds} if decorates
     end

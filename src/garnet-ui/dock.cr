@@ -160,12 +160,12 @@ module Garnet::UI
       rebuild
     end
 
-    # The `ElementId` id of panel *id*'s tab.
+    # The `Garnet::Name` id of panel *id*'s tab.
     def self.tab_anchor(id : Symbol) : String
       "dock-tab:#{id}"
     end
 
-    # The `ElementId` id of the area showing panel *id*'s content.
+    # The `Garnet::Name` id of the area showing panel *id*'s content.
     def self.panel_anchor(id : Symbol) : String
       "dock-panel:#{id}"
     end
@@ -459,14 +459,14 @@ module Garnet::UI
         if content_style.layout.height.nil? && content_style.layout.grow.zero?
           panel.content << content_style.with_layout(content_style.layout.with_grow(1_f32))
         end
-        slot << ElementId.new(DockLayout.panel_anchor(id))
+        slot << Garnet::Name.new(DockLayout.panel_anchor(id))
         region << slot
         @mounted[id] = slot
         tab = Widgets.button(panel.title, Style.new(layout: Layout::Style.new(height: Layout::Length.points(30_f32), padding: 5_f32)))
         tab << Tab.new
         tab << UnderlinedTab.new if @underlined_tabs
         tab << Semantics.new(:tab)
-        tab << ElementId.new(DockLayout.tab_anchor(id))
+        tab << Garnet::Name.new(DockLayout.tab_anchor(id))
         @badges[id]?.try { |badge| tab << badge }
         tab << Bounds.new
         tab << CursorHint.new(:hand, :move) if panel.repositionable

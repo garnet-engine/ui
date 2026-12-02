@@ -1,14 +1,4 @@
 module Garnet::UI
-  # Names a UI element, the way an HTML id names an anchor, so `Attention`
-  # can recognise it across rebuilds. Ids needn't be unique: every visible
-  # element with the id takes part.
-  struct ElementId < Garnet::Component
-    getter id : String
-
-    def initialize(@id : String)
-    end
-  end
-
   # What an element shows, reduced to a number that changes when it does
   # (usually `value.hash`). Elements with a `Bound` value use the binding's
   # instead.
@@ -58,7 +48,7 @@ module Garnet::UI
   # * the control's commits go through `#write`, which writes the source and
   #   takes the result as seen, so it doesn't bounce back.
   #
-  # Put it on the element with `Bound`; give that an `ElementId` and
+  # Put it on the element with `Bound`; give that a `Garnet::Name` and
   # `Attention` makes it glow when the value changes in view, or changed
   # while out of view.
   class ValueBinding(T) < Binding
@@ -108,7 +98,7 @@ module Garnet::UI
   # Remembers what elements looked like when last visible, to tell what
   # changed since the user last saw it. The `ui.attention` system consults
   # it every frame with the elements the previous layout showed (every
-  # visible element with an `ElementId`, fingerprinted by its `Bound` value
+  # visible element with a `Garnet::Name`, fingerprinted by its `Bound` value
   # or `Fingerprint`):
   #
   # * An element whose fingerprint differs gets `Changed` for `#duration`
