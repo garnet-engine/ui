@@ -123,7 +123,7 @@ module Garnet::UI
       handle_layout = Layout::Style.new(basis: Layout::Length.points(divider), shrink: 0_f32)
       handle_style = Style.new(layout: handle_layout)
       handle = resizable ? button(style: handle_style) : panel(handle_style)
-      handle << BoxStyle.new(fill: :border)
+      handle << SplitHandle.new
       root << a
       root << handle
       root << b

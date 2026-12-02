@@ -105,23 +105,25 @@ module Garnet::UI
     end
   end
 
-  # Draws the eye to what changed since the user last saw it, by looking
-  # rather than being told: each `Root#layout` compares the fingerprint of
-  # every visible element that has an `ElementId` (from its `Bound` value or
-  # `Fingerprint`) with the one it had when last visible.
+  # Remembers what elements looked like when last visible, to tell what
+  # changed since the user last saw it. The `ui.attention` system consults
+  # it every frame with the elements the previous layout showed (every
+  # visible element with an `ElementId`, fingerprinted by its `Bound` value
+  # or `Fingerprint`):
   #
-  # * An element whose fingerprint differs glows briefly. That covers a value
-  #   changing in view (the game moved it, an agent edited it) and one that
-  #   changed while scrolled away, collapsed, in another mode or not even
-  #   built, as soon as it is shown again. An element seen for the first
-  #   time doesn't glow: there is nothing to compare.
-  # * A `Badge` shows a dot while its fingerprint differs from the one it had
-  #   when its watched element was last visible.
+  # * An element whose fingerprint differs gets `Changed` for `#duration`
+  #   (through `Garnet::Expiry`). That covers a value changing in view and
+  #   one that changed while scrolled away, collapsed, in another mode or
+  #   not even built, as soon as it is shown again. An element seen for the
+  #   first time has nothing to compare with.
+  # * An element with a `Badge` gets `Badged` while the badge's fingerprint
+  #   differs from its value when its watched element was last visible.
   #
-  # Whatever made the change, nobody has to report it.
+  # What either looks like is up to the stylesheet (`:changed` and
+  # `:badged` rules); nobody has to report a change.
   class Attention
-    # How long a changed element glows.
-    GLOW = 1.4.seconds
+    # How long an element stays `Changed`.
+    property duration : Time::Span = 1.4.seconds
 
     @clock = Time::Span.zero
     @seen = {} of String => UInt64
@@ -134,19 +136,21 @@ module Garnet::UI
       @seen[id]?
     end
 
-    # Whether elements with *id* are glowing now.
-    def glowing?(id : String) : Bool
-      !glow(id).nil?
+    # How much longer elements with *id* stay `Changed`, if they are.
+    def remaining(id : String) : Time::Span?
+      started = @glows[id]? || return
+      left = @duration - (@clock - started)
+      left if left > Time::Span.zero
     end
 
-    # Whether the badge watching element *watch* shows a dot.
+    # Whether elements with *id* are `Changed` now.
+    def changed?(id : String) : Bool
+      !remaining(id).nil?
+    end
+
+    # Whether the badge watching element *watch* shows.
     def dot?(watch : String) : Bool
       @dots.includes?(watch)
-    end
-
-    # Whether a glow is fading, so the UI needs frames.
-    def animating? : Bool
-      !@glows.empty?
     end
 
     # Forgets what elements with ids starting with *prefix* looked like, so
@@ -155,16 +159,12 @@ module Garnet::UI
       @seen.reject! { |id, _| id.starts_with?(prefix) }
     end
 
-    # Advances glows by *delta* of UI time; `Root#advance` calls it.
-    def advance(delta : Time::Span) : Nil
-      @clock += delta
-      @glows.reject! { |_, started| @clock - started >= GLOW }
-    end
-
-    # Takes the elements visible in a layout, with their fingerprints, and
-    # the badges with their current fingerprints and whether they are
-    # visible.
-    protected def observe(visible : Array(Tuple(String, UInt64?)), badges : Array(Tuple(String, UInt64))) : Nil
+    # Takes the elements visible in the last layout, with their
+    # fingerprints, and every badge with its current fingerprint, *elapsed*
+    # after the previous call.
+    def observe(visible : Enumerable(Tuple(String, UInt64?)), badges : Enumerable(Tuple(String, UInt64)), elapsed : Time::Span) : Nil
+      @clock += elapsed
+      @glows.reject! { |_, started| @clock - started >= @duration }
       shown = Set(String).new
       visible.each do |(id, fingerprint)|
         shown << id
@@ -180,36 +180,6 @@ module Garnet::UI
           @badge_seen[watch] = fingerprint
         elsif seen != fingerprint
           @dots << watch
-        end
-      end
-    end
-
-    # The glow's strength for *id*, from 1 when it starts to 0, if it glows.
-    protected def glow(id : String) : Float32?
-      started = @glows[id]? || return
-      progress = ((@clock - started) / GLOW).to_f32.clamp(0_f32, 1_f32)
-      (1_f32 - progress) ** 2
-    end
-
-    # Decorations drawn over the UI: glows on *elements* and dots on
-    # *badged* elements (by the id they watch), with their visible bounds.
-    protected def overlay(elements : Array(Tuple(String, Layout::Rect)), badged : Array(Tuple(String, Layout::Rect)),
-                          theme : Theme) : Graphics::Drawing?
-      glowing = elements.select { |(id, _)| @glows.has_key?(id) }
-      dotted = badged.select { |(watch, _)| @dots.includes?(watch) }
-      return if glowing.empty? && dotted.empty?
-      Graphics::Drawing.record do |canvas|
-        ring = theme.color(:ring)
-        glowing.each do |(id, rect)|
-          strength = glow(id) || next
-          outline = Vector::Path.build { |pen| pen.round_rect(rect.x + 1, rect.y + 1, {rect.width - 2, 0_f32}.max, {rect.height - 2, 0_f32}.max, 4) }
-          canvas.fill(outline, ring.with_alpha(0.22_f32 * strength))
-          canvas.stroke(outline, ring.with_alpha(strength), Vector::Stroke.new(width: 2.0))
-        end
-        dot = theme.color(:primary)
-        dotted.each do |(_, rect)|
-          radius = {3.5_f32, rect.height / 4}.min
-          canvas.fill(Vector::Path.build { |pen| pen.circle(rect.x + rect.width - radius - 3, rect.y + radius + 3, radius) }, dot)
         end
       end
     end

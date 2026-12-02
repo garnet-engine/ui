@@ -25,37 +25,37 @@ module Garnet::UI
   module Widgets
     def self.progress(value : Signals::Readable(Float32), *, label : String, height = 12_f32) : Entity
       node = panel(Style.new(layout: Layout::Style.new(height: Layout::Length.points(height)), clip: true))
-      node << BoxStyle.new(fill: :accent, radius: height / 2)
+      node << Progress.new
       node << ProgressIndicator.new(-> { value.get })
       node << Semantics.new(:progress_bar, label)
       node
     end
 
-    def self.badge(text : Label, *, fill : Paint = :accent) : Entity
+    # A small label in a pill (`Pill`). A *fill* overrides the stylesheet's.
+    def self.badge(text : Label, *, fill : Paint? = nil) : Entity
       node = label(text, Style.new(layout: Layout::Style.new(padding: 4_f32), clip: true))
-      node << BoxStyle.new(fill: fill, radius: 6_f32)
-      node << Foreground.new(:foreground)
+      node << Pill.new
+      fill.try { |paint| node << BoxStyle.new(fill: paint, radius: 6_f32) }
       node
     end
 
     def self.keyboard_key(text : Label) : Entity
-      node = badge(text, fill: :surface)
-      node << BoxStyle.new(fill: :surface, border: Border.new(1_f32, :border), radius: 4_f32)
+      node = badge(text)
+      node << KeyCap.new
       node
     end
 
     def self.avatar(initials : Label, *, name : String, size = 36_f32) : Entity
       node = label(initials, Style.new(layout: Layout::Style.new(width: Layout::Length.points(size),
         height: Layout::Length.points(size), padding: 4_f32), clip: true))
-      node << Foreground.new(:foreground)
-      node << BoxStyle.new(fill: :accent, radius: size / 2)
+      node << Avatar.new
       node << Semantics.new(:image, name)
       node
     end
 
     def self.skeleton(width : Float32, height : Float32) : Entity
       node = panel(Style.new(layout: Layout::Style.new(width: Layout::Length.points(width), height: Layout::Length.points(height))))
-      node << BoxStyle.new(fill: :accent, radius: height / 2)
+      node << Skeleton.new
       node
     end
 
@@ -65,7 +65,7 @@ module Garnet::UI
       items.each_with_index do |item, index|
         trail << label(Label.new("›", item.label.family, item.label.size)) if index > 0
         link = button(item.label, control_style.with_enabled(item.enabled))
-        link << Foreground.new(:foreground)
+        link << Link.new
         link[Interactive].state.on(:click) { |event| event.defer { item.run.call } }
         trail << link
       end

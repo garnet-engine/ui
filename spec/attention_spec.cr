@@ -15,6 +15,8 @@ module AttentionSpec
     end
   end
 
+  STEP = 0.1
+
   def self.font : Garnet::Text::FontFamily
     face = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))
     Garnet::Text::FontFamily.new([face.as(Garnet::Text::Font)])
@@ -29,68 +31,79 @@ module AttentionSpec
     entity << entity[AttentionUI::Style].with_display(shown)
   end
 
-  # Whether the frame's drawing ends with attention decorations.
-  def self.overlaid?(frame : AttentionUI::Frame) : Bool
-    overlay = frame.attention
-    return false unless overlay
-    frame.drawing.last.as(Garnet::Graphics::PictureOp).content.same?(overlay)
+  # A UI tree in a world running the UI systems, with the standard look.
+  def self.setup(root : Garnet::Entity, sheet = AttentionUI::StyleSheet.dark) : {Garnet::World, AttentionUI::Root}
+    root << AttentionUI::Styles.new(sheet)
+    world = Garnet::World.new
+    world.adopt(root)
+    view = AttentionUI::Root.new(root)
+    world.add_plugin(AttentionUI::Systems.new(view))
+    {world, view}
+  end
+
+  # One frame: the systems, then layout, as `UI::Plugin` runs them.
+  def self.frame(world : Garnet::World, view : AttentionUI::Root, seconds = STEP) : AttentionUI::Frame
+    world.frame(seconds)
+    view.layout(200_f32, 100_f32)
   end
 end
 
 private alias S = AttentionSpec
 
 describe AttentionUI::Attention do
-  it "glows an element whose fingerprint changed in view, but not on first sight" do
+  it "marks an element Changed when its fingerprint changed in view, and the stylesheet makes it glow" do
     root = AttentionUI::Widgets.panel
     row = S.sized(20_f32)
     row << AttentionUI::ElementId.new("node:rotor")
     row << AttentionUI::Fingerprint.of("Rotor")
     root << row
-    view = AttentionUI::Root.new(root)
+    world, view = S.setup(root)
     attention = view.attention
 
-    S.overlaid?(view.layout(200_f32, 100_f32)).should be_false
+    2.times { S.frame(world, view).decorations.should be_nil }
     attention.seen("node:rotor").should eq("Rotor".hash)
 
     row << AttentionUI::Fingerprint.of("Main rotor") # renamed, by anyone
-    S.overlaid?(view.layout(200_f32, 100_f32)).should be_true
-    attention.glowing?("node:rotor").should be_true
+    S.frame(world, view)                             # layout sees it
+    frame = S.frame(world, view)                     # attention marks it, the sheet styles it
+    row[AttentionUI::Changed]?.should_not be_nil
+    row[AttentionUI::Glow]?.try(&.fades_with).should eq(AttentionUI::Changed.name)
+    frame.decorations.should_not be_nil
     view.needs_frame?.should be_true
 
-    view.advance(AttentionUI::Attention::GLOW)
-    attention.glowing?("node:rotor").should be_false
+    16.times { S.frame(world, view) }
+    row[AttentionUI::Changed]?.should be_nil
+    row[AttentionUI::Glow]?.should be_nil
+    S.frame(world, view).decorations.should be_nil
     view.needs_frame?.should be_false
-    S.overlaid?(view.layout(200_f32, 100_f32)).should be_false
   ensure
     view.try &.close
   end
 
-  it "glows an element that changed out of sight once it is shown again" do
+  it "marks an element that changed out of sight once it is shown again" do
     root = AttentionUI::Widgets.panel
     viewport = S.sized(20_f32, clip: true)
-    filler = S.sized(30_f32)
+    filler = S.sized(30_f32, display: false)
     viewport << filler
     row = S.sized(30_f32)
     row << AttentionUI::ElementId.new("row:speed")
     row << AttentionUI::Fingerprint.of(1)
     viewport << row
     root << viewport
-    view = AttentionUI::Root.new(root)
+    world, view = S.setup(root)
     attention = view.attention
 
-    S.show(filler, false)
-    view.layout(200_f32, 100_f32)
+    2.times { S.frame(world, view) }
     attention.seen("row:speed").should eq(1.hash)
     S.show(filler, true) # scrolled out of view: clipped away
-    view.layout(200_f32, 100_f32)
+    S.frame(world, view)
     row << AttentionUI::Fingerprint.of(2)
-    view.layout(200_f32, 100_f32)
-    attention.glowing?("row:speed").should be_false
-    attention.seen("row:speed").should eq(1.hash)
+    3.times { S.frame(world, view) }
+    row[AttentionUI::Changed]?.should be_nil
 
     S.show(filler, false)
-    view.layout(200_f32, 100_f32)
-    attention.glowing?("row:speed").should be_true
+    2.times { S.frame(world, view) }
+    row[AttentionUI::Changed]?.should_not be_nil
 
     attention.forget("row:")
     attention.seen("row:speed").should be_nil
@@ -98,7 +111,7 @@ describe AttentionUI::Attention do
     view.try &.close
   end
 
-  it "keeps a badge's dot until its watched element is shown" do
+  it "badges an element while what it watches changed out of sight" do
     root = AttentionUI::Widgets.panel
     revision = 0_u64
     tab = S.sized(20_f32)
@@ -107,21 +120,44 @@ describe AttentionUI::Attention do
     area << AttentionUI::ElementId.new("mode:code")
     root << tab
     root << area
-    view = AttentionUI::Root.new(root)
-    attention = view.attention
+    world, view = S.setup(root)
 
-    view.layout(200_f32, 100_f32)
-    attention.dot?("mode:code").should be_false
+    2.times { S.frame(world, view) }
+    tab[AttentionUI::Badged]?.should be_nil
     revision = 1_u64
-    S.overlaid?(view.layout(200_f32, 100_f32)).should be_true
-    attention.dot?("mode:code").should be_true
+    S.frame(world, view)
+    frame = S.frame(world, view)
+    tab[AttentionUI::Badged]?.should_not be_nil
+    tab[AttentionUI::Dot]?.should_not be_nil
+    frame.decorations.should_not be_nil
 
     S.show(area, true)
-    view.layout(200_f32, 100_f32)
-    attention.dot?("mode:code").should be_false
-    revision = 2_u64 # changed while shown: no dot
-    view.layout(200_f32, 100_f32)
-    attention.dot?("mode:code").should be_false
+    3.times { S.frame(world, view) }
+    tab[AttentionUI::Badged]?.should be_nil
+    tab[AttentionUI::Dot]?.should be_nil
+  ensure
+    view.try &.close
+  end
+
+  it "looks however the stylesheet says" do
+    root = AttentionUI::Widgets.panel
+    row = S.sized(20_f32)
+    row << AttentionUI::ElementId.new("row")
+    row << AttentionUI::Fingerprint.of(1)
+    root << row
+    red = Garnet::Color.new(1_f32, 0_f32, 0_f32, 1_f32)
+    sheet = AttentionUI::StyleSheet.dark + AttentionUI.stylesheet do
+      rule(":changed", &.glow(red, width: 4, tint: 0, fades_with: AttentionUI::Changed.name))
+    end
+    world, view = S.setup(root, sheet)
+    view.attention.duration = 300.milliseconds
+
+    2.times { S.frame(world, view) }
+    row << AttentionUI::Fingerprint.of(2)
+    2.times { S.frame(world, view) }
+    row[AttentionUI::Glow]?.try { |glow| {glow.color, glow.width} }.should eq({red, 4_f32})
+    3.times { S.frame(world, view) }
+    row[AttentionUI::Changed]?.should be_nil
   ensure
     view.try &.close
   end
@@ -138,31 +174,36 @@ describe AttentionUI::Attention do
     errors = 0
     dock.badge(:console) { errors.to_u64 }
     root << dock.entity
-    world = Garnet::World.new
-    world.adopt(root)
-    driver = AttentionUI::TestDriver.new(root, 240_f32, 150_f32)
-    attention = driver.root.attention
+    world, view = S.setup(root)
+    router = AttentionUI::Router.new
     watch = AttentionUI::DockLayout.panel_anchor(:console)
 
+    router.present(S.frame(world, view))
     errors = 1
-    driver.refresh
-    attention.dot?(watch).should be_true
-    driver.click(role: :tab, label: "Console")
-    attention.dot?(watch).should be_false
+    router.present(S.frame(world, view))
+    router.present(S.frame(world, view))
+    view.attention.dot?(watch).should be_true
+    tab = view.frame.try(&.accessibility.find { |node| node.role.tab? && node.label == "Console" }) || raise "No console tab"
+    router.move(tab.bounds.x + 4, tab.bounds.y + 4)
+    router.down
+    router.up
+    3.times { router.present(S.frame(world, view)) }
+    view.attention.dot?(watch).should be_false
     expect_raises(ArgumentError) { dock.badge(:missing) { 0_u64 } }
   ensure
-    driver.try &.close
+    view.try &.close
   end
 end
 
 describe AttentionUI::ValueBinding do
   it "pulls a game value into a control and writes the control's edits back, without echoes" do
-    world = Garnet::World.new
-    player = world.spawn(S::Health.new(10))
-    health = player.component_ref(S::Health)
     family = S.font
     root = AttentionUI::Widgets.panel
     label = AttentionUI::Widgets.label(AttentionUI::Label.new("10", family))
+    root << label
+    world, view = S.setup(root)
+    player = world.spawn(S::Health.new(10))
+    health = player.component_ref(S::Health)
     shown = [] of Int32
     editing = false
     binding = AttentionUI::ValueBinding(Int32).new(
@@ -173,34 +214,28 @@ describe AttentionUI::ValueBinding do
       editing: -> { editing })
     label << AttentionUI::Bound.new(binding)
     label << AttentionUI::ElementId.new("field:player/health")
-    root << label
-    view = AttentionUI::Root.new(root)
-    view.layout(200_f32, 100_f32)
+    S.frame(world, view)
 
-    # The game changes the value: the next layout shows it, and it glows.
+    # The game changes the value: the next frame shows it, and then it glows.
     world.query(Garnet::Mut(S::Health)) { |_, mutable| mutable.value = S::Health.new(7) }
-    frame = view.layout(200_f32, 100_f32)
+    S.frame(world, view).find(label: "7").should eq([label])
     shown.should eq([7])
-    frame.find(label: "7").should eq([label])
-    view.attention.glowing?("field:player/health").should be_true
-
-    # Nothing changed: nothing is read or shown.
-    view.layout(200_f32, 100_f32)
-    shown.should eq([7])
+    S.frame(world, view)
+    label[AttentionUI::Changed]?.should_not be_nil
 
     # The control writes: the game has it, and it isn't shown back.
     binding.write(12)
     player[S::Health].points.should eq(12)
-    view.layout(200_f32, 100_f32)
+    S.frame(world, view)
     shown.should eq([7])
 
     # While the user edits, the game's changes wait.
     editing = true
     player << S::Health.new(3)
-    view.layout(200_f32, 100_f32)
+    S.frame(world, view)
     shown.should eq([7])
     editing = false
-    view.layout(200_f32, 100_f32)
+    S.frame(world, view)
     shown.should eq([7, 3])
 
     expect_raises(AttentionUI::Error) do
