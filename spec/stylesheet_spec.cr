@@ -123,11 +123,12 @@ describe StyleUI::StyleSheet do
     world, view = S.world_with(outer)
 
     world.frame(0.1)
-    S.fill(nested).should eq(S::RED)                              # the inner sheet wins
-    nested[StyleUI::Foreground]?.try(&.color).should eq(S::GREEN) # the outer still applies
-    stranded[StyleUI::BoxStyle]?.should be_nil                    # isolated from the outer
-
-
+    # The inner sheet wins.
+    S.fill(nested).should eq(S::RED)
+    # The outer still applies.
+    nested[StyleUI::Foreground]?.try(&.color).should eq(S::GREEN)
+    # Isolated from the outer.
+    stranded[StyleUI::BoxStyle]?.should be_nil
   ensure
     view.try &.close
   end
