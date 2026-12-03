@@ -27,6 +27,23 @@ describe Garnet::UI::Plugin do
     world.close
   end
 
+  it "registers its Bounds screen-rectangle reader in its own world only" do
+    world = Garnet::World.new
+    world.add_plugin(I::Plugin.new(tick_mode: :frame))
+    panel = Garnet::UI::Widgets.panel(Garnet::UI::Style.new(layout: Garnet::Layout::Style.new(
+      width: Garnet::Layout::Length.points(120), height: Garnet::Layout::Length.points(60))))
+    panel << Garnet::UI::Bounds.new
+    world.add_resource(Garnet::Scene::Screen.new(400, 300, 2))
+    world.add_plugin(Garnet::UI::Plugin.new(panel))
+    world.frame(0_f32)
+    scene = Garnet::Scene.new
+    rect = scene.screen_rect(panel, world).not_nil!
+    {rect[2], rect[3]}.should eq({120_f32, 60_f32})
+    other = Garnet::World.new
+    scene.screen_rect(panel, other).should be_nil
+    world.close
+  end
+
   it "claims clicks on UI and passes the rest to gameplay" do
     world, devices, clicks = ui_world
     world.frame(0_f32)

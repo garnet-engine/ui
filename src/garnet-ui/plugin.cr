@@ -73,8 +73,6 @@ module Garnet::UI
                    @line_height : Float32 = 36_f32, @navigation : Navigation = Navigation::Focused)
       # Keep the UI out of camera extraction if the game adopts it into the world.
       entity << Scene::Components::ScreenSpace.new
-      # Let `Scene::Components::ViewportAnchor` follow nodes carrying `Bounds`.
-      Scene.register_screen_rect(Bounds) { |bounds| bounds.rect.get.try { |rect| {rect.x, rect.y, rect.width, rect.height} } }
       # The standard look, unless the tree brings its own stylesheet.
       entity << Styles.new(StyleSheet.standard(theme)) unless entity[Styles]?
       @root = Root.new(entity, theme)
@@ -90,6 +88,8 @@ module Garnet::UI
       @router.world = world
       world.resource(Scene::Screen) { Scene::Screen.new }
       world.resource(Scene::RenderQueue) { Scene::RenderQueue.new }
+      # Let `Scene::Components::ViewportAnchor` follow nodes carrying `Bounds`.
+      Scene.screen_rects(world).register(Bounds) { |bounds| bounds.rect.get.try { |rect| {rect.x, rect.y, rect.width, rect.height} } }
       @interceptors << devices.intercept { |event| claim(event, devices) }
       @interceptors << devices.intercept_gamepads { |_, pad| @router.route_gamepad(pad, directions: !@navigation.none?) }
       world.schedule.add(:prepare_render, name: "ui.layout") do |w, seconds|
