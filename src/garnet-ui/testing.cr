@@ -52,6 +52,30 @@ module Garnet::UI
       refresh
     end
 
+    # Presses and releases *key* with *modifiers* held, the way a host
+    # routes it, and reports whether the UI claimed the press: a focused
+    # `KeyInputHandler` gets it first (`Router#key`); otherwise Tab moves
+    # focus (Shift reverses), Enter and Space activate, Escape escapes and
+    # the arrows navigate. *modifiers* are also `Router#modifiers` meanwhile.
+    def press(key : Garnet::Input::Key, modifiers : Garnet::Input::Modifiers = Garnet::Input::Modifiers::None) : Bool
+      router.modifiers = modifiers
+      handled = router.key_focused? && router.key(KeyStroke.new(key, :press, modifiers))
+      handled ||= case key
+                  when .tab?                        then router.tab(reverse: modifiers.shift?)
+                  when .enter?, .kp_enter?, .space? then router.activate
+                  when .escape?                     then router.escape
+                  when .left?                       then router.navigate(:left)
+                  when .right?                      then router.navigate(:right)
+                  when .up?                         then router.navigate(:up)
+                  when .down?                       then router.navigate(:down)
+                  else                                   false
+                  end
+      router.key(KeyStroke.new(key, :release, modifiers)) if router.key_focused?
+      router.modifiers = Garnet::Input::Modifiers::None
+      refresh
+      handled
+    end
+
     def escape : Bool
       handled = router.escape
       refresh

@@ -246,6 +246,7 @@ module Garnet::UI
     #
     # A positive *pixel_scale* rounds layout to physical pixels. All UI descendants
     # require a `Style`. The frame is ready for rendering and `Router#present`.
+    # Each node's `BeforeLayout` callback runs before its children are read.
     def layout(width : Float32, height : Float32, *, pixel_scale = 0_f32) : Frame
       raise ClosedError.new("UI root is closed") if @closed
       active = Set(Entity).new
@@ -270,6 +271,7 @@ module Garnet::UI
         if rows = entity[VirtualRows]?
           rows.update(entity[Scroll].position)
         end
+        entity[BeforeLayout]?.try(&.callback.call)
         live_children = entity.children.reject(&.dead?)
         live_children.each { |child| sync_node.call(child, depth + 1) }
         measure = nil.as(Proc(Layout::Constraints, Layout::Size)?)
@@ -332,7 +334,7 @@ module Garnet::UI
         if visible && (semantics = entity[Semantics]?) && (bounds = Frame.clipped_bounds(region, width, height))
           label = semantics.label || entity[Caption]?.try(&.label.text) || entity[RichCaption]?.try(&.label.plain_text)
           focused = region.interaction.try(&.focused.get) || false
-          value = edit.try(&.buffer.text) || entity[TextInputHost]?.try(&.handler.value_text) || selected.try(&.value) || range.try(&.value.get.to_s) || progress.try(&.value)
+          value = edit.try(&.buffer.text) || entity[TextInputHost]?.try(&.handler.value_text) || entity[KeyInputHost]?.try(&.handler.value_text) || selected.try(&.value) || range.try(&.value.get.to_s) || progress.try(&.value)
           accessibility << AccessibilityNode.new(entity, semantics.role, label, value, bounds, enabled, focused, semantics.test_id)
         end
         scroll = entity[Scroll]?
