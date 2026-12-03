@@ -1,0 +1,542 @@
+module Garnet::UI
+  # Versioned `.theme.json` (`garnet-theme-v1`) design-token document.
+  class ThemeAsset
+    SCHEMA  = "garnet-theme-v1"
+    VERSION = 1
+
+    getter base : String
+    getter colors : Hash(String, String)
+    getter spacing : Hash(String, Float32)
+    getter radii : Hash(String, Float32)
+    getter typography : Hash(String, Float32)
+
+    def initialize(@base : String = "dark",
+                   @colors : Hash(String, String) = {} of String => String,
+                   @spacing : Hash(String, Float32) = {} of String => Float32,
+                   @radii : Hash(String, Float32) = {} of String => Float32,
+                   @typography : Hash(String, Float32) = {} of String => Float32)
+      unless @base == "dark" || @base == "light"
+        raise ArgumentError.new("Theme base must be 'dark' or 'light'")
+      end
+    end
+
+    def self.from_json(json : String) : self
+      from_any(JSON.parse(json))
+    end
+
+    def self.from_any(any : JSON::Any) : self
+      obj = any.as_h? || raise ArgumentError.new("Theme document must be a JSON object")
+      schema = obj["schema"]?.try(&.as_s?)
+      raise ArgumentError.new("Expected schema #{SCHEMA}") unless schema == SCHEMA
+      base = obj["base"]?.try(&.as_s?) || "dark"
+      colors = parse_string_map(obj["colors"]?)
+      spacing = parse_float_map(obj["spacing"]?)
+      radii = parse_float_map(obj["radii"]?)
+      typography = parse_float_map(obj["typography"]?)
+      new(base, colors, spacing, radii, typography)
+    end
+
+    def to_theme : Theme
+      seed = @base == "light" ? Theme.light : Theme.dark
+      color_map = {} of Symbol => Garnet::Color
+      @colors.each do |name, hex|
+        parsed = Text::RichText.parse_hex_color(hex) || raise ArgumentError.new("Invalid hex color '#{hex}' for token '#{name}'")
+        color_map[token_symbol(name)] = parsed
+      end
+      seed.with_tokens(
+        colors: color_map,
+        spacing: symbol_float_map(@spacing),
+        radii: symbol_float_map(@radii),
+        typography: symbol_float_map(@typography)
+      )
+    end
+
+    def to_json(io : IO) : Nil
+      JSON.build(io) do |json|
+        json.object do
+          json.field "schema", SCHEMA
+          json.field "version", VERSION
+          json.field "base", @base
+          json.field "colors", @colors
+          json.field "spacing", @spacing
+          json.field "radii", @radii
+          json.field "typography", @typography
+        end
+      end
+    end
+
+    private def self.parse_string_map(any : JSON::Any?) : Hash(String, String)
+      result = {} of String => String
+      any.try(&.as_h?).try &.each do |k, v|
+        result[k] = v.as_s? || raise ArgumentError.new("Theme color '#{k}' must be a hex string")
+      end
+      result
+    end
+
+    private def self.parse_float_map(any : JSON::Any?) : Hash(String, Float32)
+      result = {} of String => Float32
+      any.try(&.as_h?).try &.each do |k, v|
+        num = v.as_f? || v.as_i?.try(&.to_f64) || raise ArgumentError.new("Theme numeric token '#{k}' must be a number")
+        result[k] = num.to_f32
+      end
+      result
+    end
+
+    private def symbol_float_map(map : Hash(String, Float32)) : Hash(Symbol, Float32)
+      out = {} of Symbol => Float32
+      map.each { |k, v| out[token_symbol(k)] = v }
+      out
+    end
+
+    private def token_symbol(name : String) : Symbol
+      KNOWN_TOKENS[name]? || raise ArgumentError.new("Unsupported theme token '#{name}'")
+    end
+
+    KNOWN_TOKENS = {
+      "background"         => :background,
+      "surface"            => :surface,
+      "popover"            => :popover,
+      "foreground"         => :foreground,
+      "muted"              => :muted,
+      "primary"            => :primary,
+      "primary_foreground" => :primary_foreground,
+      "accent"             => :accent,
+      "border"             => :border,
+      "input"              => :input,
+      "ring"               => :ring,
+      "destructive"        => :destructive,
+      "none"               => :none,
+      "xs"                 => :xs,
+      "sm"                 => :sm,
+      "md"                 => :md,
+      "lg"                 => :lg,
+      "xl"                 => :xl,
+      "pill"               => :pill,
+    }
+  end
+
+  # Declarative `.ui.json` (`garnet-ui-v1`) retained widget tree format with
+  # reactive signal bindings, localization keys, theme tokens, and action links.
+  module Declarative
+    SCHEMA  = "garnet-ui-v1"
+    VERSION = 1
+
+    VALID_TYPES = {"panel", "row", "column", "label", "rich_text", "button", "progress", "scroll_view", "spacer"}
+
+    # Runtime environment passed when instantiating a `Document` into entities.
+    class MountContext
+      getter fonts : Text::RichFontSet
+      getter theme : Theme
+      getter signals : Hash(String, Signals::Readable(String))
+      getter messages : Garnet::Localization::Messages?
+      getter locale : String
+      getter on_action : Proc(String, Nil)?
+
+      def initialize(fonts : Text::RichFontSet | Text::FontFamily,
+                     @theme : Theme = Theme.dark,
+                     @signals : Hash(String, Signals::Readable(String)) = {} of String => Signals::Readable(String),
+                     @messages : Garnet::Localization::Messages? = nil,
+                     @locale : String = "en",
+                     @on_action : Proc(String, Nil)? = nil)
+        @fonts = fonts.is_a?(Text::RichFontSet) ? fonts : Text::RichFontSet.new(fonts)
+      end
+
+      def resolve_text(spec : NodeSpec) : String
+        if (key = spec.locale_key) && (msgs = @messages)
+          return msgs.format(@locale, key)
+        end
+        spec.markup || spec.text || ""
+      end
+    end
+
+    # Declarative style properties parsed from JSON.
+    struct StyleSpec
+      getter direction : String?
+      getter align : String?
+      getter justify : String?
+      getter width : Float32?
+      getter height : Float32?
+      getter width_percent : Float32?
+      getter height_percent : Float32?
+      getter grow : Float32?
+      getter shrink : Float32?
+      getter gap : Float32?
+      getter gap_token : String?
+      getter padding : Float32?
+      getter padding_token : String?
+      getter margin : Float32?
+      getter border : Float32?
+      getter radius : Float32?
+      getter radius_token : String?
+      getter font_size : Float32?
+      getter font_size_token : String?
+      getter background : String?
+      getter foreground : String?
+      getter border_color : String?
+      getter? clip : Bool
+      getter? visible : Bool
+      getter? enabled : Bool
+
+      def initialize(@direction = nil, @align = nil, @justify = nil,
+                     @width = nil, @height = nil, @width_percent = nil, @height_percent = nil,
+                     @grow = nil, @shrink = nil, @gap = nil, @gap_token = nil,
+                     @padding = nil, @padding_token = nil, @margin = nil, @border = nil,
+                     @radius = nil, @radius_token = nil, @font_size = nil, @font_size_token = nil,
+                     @background = nil, @foreground = nil, @border_color = nil,
+                     @clip = false, @visible = true, @enabled = true)
+      end
+
+      def self.from_any(any : JSON::Any?) : self
+        return new unless h = any.try(&.as_h?)
+        w, wp = parse_dim(h["width"]?)
+        ht, hp = parse_dim(h["height"]?)
+        gap_n, gap_t = parse_num_or_token(h["gap"]?)
+        pad_n, pad_t = parse_num_or_token(h["padding"]?)
+        rad_n, rad_t = parse_num_or_token(h["radius"]?)
+        fs_n, fs_t = parse_num_or_token(h["font_size"]?)
+        new(
+          direction: h["direction"]?.try(&.as_s?),
+          align: h["align"]?.try(&.as_s?),
+          justify: h["justify"]?.try(&.as_s?),
+          width: w, height: ht, width_percent: wp, height_percent: hp,
+          grow: opt_f32(h["grow"]?), shrink: opt_f32(h["shrink"]?),
+          gap: gap_n, gap_token: gap_t, padding: pad_n, padding_token: pad_t,
+          margin: opt_f32(h["margin"]?), border: opt_f32(h["border"]?),
+          radius: rad_n, radius_token: rad_t, font_size: fs_n, font_size_token: fs_t,
+          background: h["background"]?.try(&.as_s?),
+          foreground: h["foreground"]?.try(&.as_s?),
+          border_color: h["border_color"]?.try(&.as_s?),
+          clip: h["clip"]?.try(&.as_bool?) || false,
+          visible: h["visible"]?.try(&.as_bool?) != false,
+          enabled: h["enabled"]?.try(&.as_bool?) != false
+        )
+      end
+
+      def to_ui_style(theme : Theme, default_direction : Layout::Direction = Layout::Direction::Column) : UI::Style
+        layout = Layout::Style.new(
+          width: resolve_dim(@width, @width_percent),
+          height: resolve_dim(@height, @height_percent),
+          direction: parse_direction(@direction, default_direction),
+          align: parse_align(@align),
+          justify: parse_justify(@justify),
+          grow: @grow || 0_f32,
+          shrink: @shrink || 1_f32,
+          gap: resolve_spacing_value(@gap, @gap_token, theme),
+          padding: resolve_spacing_value(@padding, @padding_token, theme),
+          margin: @margin || 0_f32,
+          border: @border || 0_f32
+        )
+        bg = @background.try { |spec| resolve_color(spec, theme) }
+        UI::Style.new(layout: layout, background: bg, clip: @clip, visible: @visible, enabled: @enabled)
+      end
+
+      private def resolve_dim(points : Float32?, pct : Float32?) : Layout::Length?
+        return Layout::Length.percent(pct) if pct
+        points.try { |val| Layout::Length.points(val) }
+      end
+
+      private def resolve_spacing_value(num : Float32?, token : String?, theme : Theme) : Float32
+        num || token.try { |tok| resolve_spacing(tok, theme) } || 0_f32
+      end
+
+      def resolved_font_size(theme : Theme, default : Float32 = 16_f32) : Float32
+        return @font_size.as(Float32) if @font_size
+        if tok = @font_size_token
+          if sym = ThemeAsset::KNOWN_TOKENS[tok]?
+            return theme.font_size(sym)
+          end
+        end
+        default
+      end
+
+      def resolved_foreground(theme : Theme) : Garnet::Color
+        if spec = @foreground
+          return resolve_color(spec, theme)
+        end
+        theme.color?(:foreground) || Garnet::Color::WHITE
+      end
+
+      def to_box_style(theme : Theme) : BoxStyle?
+        rad = @radius || @radius_token.try { |tok| resolve_radius(tok, theme) } || 0_f32
+        border_w = @border || 0_f32
+        return nil if rad == 0_f32 && border_w == 0_f32 && @border_color.nil?
+        bg = @background.try { |spec| resolve_color(spec, theme) }
+        bc = @border_color.try { |spec| resolve_color(spec, theme) } || theme.color?(:border)
+        bdr = (border_w > 0 && bc) ? Border.new(border_w, bc) : nil
+        BoxStyle.new(fill: bg, radius: rad, border: bdr)
+      end
+
+      private def resolve_color(spec : String, theme : Theme) : Garnet::Color
+        if spec.starts_with?('#')
+          return Text::RichText.parse_hex_color(spec) || raise ArgumentError.new("Invalid color '#{spec}'")
+        end
+        if sym = ThemeAsset::KNOWN_TOKENS[spec]?
+          return theme.color(sym)
+        end
+        raise ArgumentError.new("Unknown color token '#{spec}'")
+      end
+
+      private def resolve_spacing(token : String, theme : Theme) : Float32
+        sym = ThemeAsset::KNOWN_TOKENS[token]? || raise ArgumentError.new("Unknown spacing token '#{token}'")
+        theme.spacing(sym)
+      end
+
+      private def resolve_radius(token : String, theme : Theme) : Float32
+        sym = ThemeAsset::KNOWN_TOKENS[token]? || raise ArgumentError.new("Unknown radius token '#{token}'")
+        theme.radius(sym)
+      end
+
+      private def parse_direction(val : String?, fallback : Layout::Direction) : Layout::Direction
+        case val
+        when "row"            then Layout::Direction::Row
+        when "row_reverse"    then Layout::Direction::RowReverse
+        when "column"         then Layout::Direction::Column
+        when "column_reverse" then Layout::Direction::ColumnReverse
+        else                       fallback
+        end
+      end
+
+      private def parse_align(val : String?) : Layout::Align
+        case val
+        when "start"   then Layout::Align::Start
+        when "center"  then Layout::Align::Center
+        when "end"     then Layout::Align::End
+        when "stretch" then Layout::Align::Stretch
+        else                Layout::Align::Stretch
+        end
+      end
+
+      private def parse_justify(val : String?) : Layout::Justify
+        case val
+        when "center"        then Layout::Justify::Center
+        when "end"           then Layout::Justify::End
+        when "space_between" then Layout::Justify::SpaceBetween
+        when "space_around"  then Layout::Justify::SpaceAround
+        when "space_evenly"  then Layout::Justify::SpaceEvenly
+        else                      Layout::Justify::Start
+        end
+      end
+
+      private def self.opt_f32(any : JSON::Any?) : Float32?
+        any.try { |v| (v.as_f? || v.as_i?.try(&.to_f64)).try(&.to_f32) }
+      end
+
+      private def self.parse_dim(any : JSON::Any?) : Tuple(Float32?, Float32?)
+        return {nil, nil} unless any
+        if str = any.as_s?
+          if str.ends_with?('%')
+            return {nil, str.rchop('%').to_f32?}
+          end
+          return {str.to_f32?, nil}
+        end
+        {opt_f32(any), nil}
+      end
+
+      private def self.parse_num_or_token(any : JSON::Any?) : Tuple(Float32?, String?)
+        return {nil, nil} unless any
+        if str = any.as_s?
+          return {nil, str}
+        end
+        {opt_f32(any), nil}
+      end
+    end
+
+    # One node inside a declarative `.ui.json` tree.
+    class NodeSpec
+      getter id : String
+      getter type : String
+      getter test_id : String?
+      getter text : String?
+      getter markup : String?
+      getter locale_key : String?
+      getter bind : String?
+      getter action : String?
+      getter value : Float32?
+      getter style : StyleSpec
+      getter children : Array(NodeSpec)
+
+      def initialize(@id : String, @type : String, @test_id : String? = nil,
+                     @text : String? = nil, @markup : String? = nil, @locale_key : String? = nil,
+                     @bind : String? = nil, @action : String? = nil, @value : Float32? = nil,
+                     @style : StyleSpec = StyleSpec.new,
+                     @children : Array(NodeSpec) = [] of NodeSpec)
+        raise ArgumentError.new("Unknown UI node type '#{@type}'") unless VALID_TYPES.includes?(@type)
+      end
+
+      def self.from_any(any : JSON::Any) : self
+        h = any.as_h? || raise ArgumentError.new("UI node must be a JSON object")
+        id = h["id"]?.try(&.as_s?) || raise ArgumentError.new("UI node missing 'id'")
+        type = h["type"]?.try(&.as_s?) || raise ArgumentError.new("UI node '#{id}' missing 'type'")
+        children = (h["children"]?.try(&.as_a?) || [] of JSON::Any).map { |child| from_any(child) }
+        val = h["value"]?.try { |v| (v.as_f? || v.as_i?.try(&.to_f64)).try(&.to_f32) }
+        new(
+          id: id,
+          type: type,
+          test_id: h["test_id"]?.try(&.as_s?),
+          text: h["text"]?.try(&.as_s?),
+          markup: h["markup"]?.try(&.as_s?),
+          locale_key: h["locale_key"]?.try(&.as_s?),
+          bind: h["bind"]?.try(&.as_s?),
+          action: h["action"]?.try(&.as_s?),
+          value: val,
+          style: StyleSpec.from_any(h["style"]?),
+          children: children
+        )
+      end
+    end
+
+    # Parsed `.ui.json` (`garnet-ui-v1`) document.
+    class Document
+      getter theme_path : String?
+      getter root : NodeSpec
+
+      def initialize(@root : NodeSpec, @theme_path : String? = nil)
+      end
+
+      def self.from_json(json : String) : self
+        from_any(JSON.parse(json))
+      end
+
+      def self.from_any(any : JSON::Any) : self
+        h = any.as_h? || raise ArgumentError.new("UI document must be a JSON object")
+        schema = h["schema"]?.try(&.as_s?)
+        raise ArgumentError.new("Expected schema #{SCHEMA}") unless schema == SCHEMA
+        root_any = h["root"]? || raise ArgumentError.new("UI document missing 'root'")
+        new(NodeSpec.from_any(root_any), h["theme"]?.try(&.as_s?))
+      end
+
+      # Instantiates the declarative tree into live `Garnet::Entity` widgets
+      # wired with signals, localization, theme tokens, and action handlers.
+      def instantiate(context : MountContext) : Tuple(Entity, Scope)
+        scope = Scope.new
+        root_entity = build_node(@root, context, scope)
+        root_entity << Retained.new(scope)
+        {root_entity, scope}
+      end
+
+      private def build_node(spec : NodeSpec, ctx : MountContext, scope : Scope) : Entity
+        entity = create_widget(spec, ctx, scope)
+        entity << Garnet::Name.new(spec.id)
+        if box = spec.style.to_box_style(ctx.theme)
+          entity << box
+        end
+        if tid = spec.test_id
+          existing = entity[Semantics]?
+          role = existing.try(&.role) || Role::Text
+          entity << Semantics.new(role, existing.try(&.label), test_id: tid)
+        end
+        spec.children.each { |child| entity << build_node(child, ctx, scope) }
+        entity
+      end
+
+      private def create_widget(spec : NodeSpec, ctx : MountContext, scope : Scope) : Entity
+        case spec.type
+        when "row"         then Widgets.panel(spec.style.to_ui_style(ctx.theme, Layout::Direction::Row))
+        when "column"      then Widgets.panel(spec.style.to_ui_style(ctx.theme, Layout::Direction::Column))
+        when "panel"       then Widgets.panel(spec.style.to_ui_style(ctx.theme))
+        when "spacer"      then Widgets.panel(spec.style.to_ui_style(ctx.theme))
+        when "scroll_view" then Widgets.scroll_view(spec.style.to_ui_style(ctx.theme).layout)
+        when "label"       then build_label(spec, ctx, scope)
+        when "rich_text"   then build_rich_text(spec, ctx, scope)
+        when "button"      then build_button(spec, ctx, scope)
+        when "progress"    then build_progress(spec, ctx)
+        else                    Widgets.panel(spec.style.to_ui_style(ctx.theme))
+        end
+      end
+
+      private def build_label(spec : NodeSpec, ctx : MountContext, scope : Scope) : Entity
+        style = spec.style.to_ui_style(ctx.theme)
+        size = spec.style.resolved_font_size(ctx.theme)
+        color = spec.style.resolved_foreground(ctx.theme)
+        if (bind_key = spec.bind) && (sig = ctx.signals[bind_key]?)
+          return Widgets.label(scope, sig, ctx.fonts.regular, size, color, style)
+        end
+        Widgets.label(Label.new(ctx.resolve_text(spec), ctx.fonts.regular, size, color), style)
+      end
+
+      private def build_rich_text(spec : NodeSpec, ctx : MountContext, scope : Scope) : Entity
+        style = spec.style.to_ui_style(ctx.theme)
+        size = spec.style.resolved_font_size(ctx.theme)
+        color = spec.style.resolved_foreground(ctx.theme)
+        on_action = ctx.on_action
+        make_label = ->(raw : String) { RichLabel.markup(raw, ctx.fonts, size, color) }
+        entity = if on_action
+                   Widgets.rich_text(make_label.call(ctx.resolve_text(spec)), style) { |target| on_action.call(target) }
+                 else
+                   Widgets.rich_text(make_label.call(ctx.resolve_text(spec)), style)
+                 end
+        if (bind_key = spec.bind) && (sig = ctx.signals[bind_key]?)
+          scope.bind(sig) { |value| entity << RichCaption.new(make_label.call(value), on_action) }
+        end
+        entity
+      end
+
+      private def build_button(spec : NodeSpec, ctx : MountContext, scope : Scope) : Entity
+        style = spec.style.to_ui_style(ctx.theme)
+        size = spec.style.resolved_font_size(ctx.theme)
+        color = spec.style.resolved_foreground(ctx.theme)
+        text = ctx.resolve_text(spec)
+        label = text.empty? ? nil : Label.new(text, ctx.fonts.regular, size, color)
+        entity = Widgets.button(label, style)
+        if (bind_key = spec.bind) && (sig = ctx.signals[bind_key]?)
+          scope.bind(sig) { |value| entity << Caption.new(Label.new(value, ctx.fonts.regular, size, color)) }
+        end
+        if (action = spec.action) && (handler = ctx.on_action)
+          entity[Interactive].state.on(EventKind::Click) { |_| handler.call(action) }
+        end
+        entity
+      end
+
+      private def build_progress(spec : NodeSpec, ctx : MountContext) : Entity
+        entity = Widgets.panel(spec.style.to_ui_style(ctx.theme))
+        val = (spec.value || 0_f32).clamp(0_f32, 1_f32)
+        entity << ProgressIndicator.new(-> { val })
+        entity << Semantics.new(:progress_bar)
+        entity
+      end
+    end
+  end
+
+  # `Content::Importer` for `.theme.json` (`garnet-theme-v1`) assets.
+  class ThemeImporter < Garnet::Content::Importer
+    def kind : String
+      "theme"
+    end
+
+    def extensions : Array(String)
+      [".theme.json"]
+    end
+
+    def import(source : Garnet::Content::Source, settings : JSON::Any, output : IO) : Nil
+      text = source.open(&.gets_to_end)
+      asset = ThemeAsset.from_json(text)
+      asset.to_theme
+      output << text
+    end
+  end
+
+  # `Content::Importer` for `.ui.json` (`garnet-ui-v1`) assets.
+  class DeclarativeUIImporter < Garnet::Content::Importer
+    def kind : String
+      "ui"
+    end
+
+    def extensions : Array(String)
+      [".ui.json"]
+    end
+
+    def import(source : Garnet::Content::Source, settings : JSON::Any, output : IO) : Nil
+      text = source.open(&.gets_to_end)
+      Declarative::Document.from_json(text)
+      output << text
+    end
+
+    def dependencies(source : Garnet::Content::Source, settings : JSON::Any) : Array(String)
+      doc = Declarative::Document.from_json(source.open(&.gets_to_end))
+      doc.theme_path ? [doc.theme_path.as(String)] : [] of String
+    end
+  end
+
+  Garnet::Content::Importer.register(ThemeImporter.new)
+  Garnet::Content::Importer.register(DeclarativeUIImporter.new)
+end

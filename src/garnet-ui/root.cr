@@ -198,8 +198,14 @@ module Garnet::UI
     @scopes = [] of Scope
     @clips = {} of Entity => Graphics::Primitive
     @bounds = [] of Bounds
+    @layout_tree = Layout::Tree(Entity).new
     @closed = false
     @advancing = false
+
+    # Returns incremental Yoga layout statistics from the most recent `#layout` pass.
+    def layout_stats : Layout::TreeStats
+      @layout_tree.last_stats
+    end
 
     # Wraps the UI tree rooted at *entity* and assigns its default *theme*.
     def initialize(@entity, @theme = Theme.dark)
@@ -242,11 +248,11 @@ module Garnet::UI
     # require a `Style`. The frame is ready for rendering and `Router#present`.
     def layout(width : Float32, height : Float32, *, pixel_scale = 0_f32) : Frame
       raise ClosedError.new("UI root is closed") if @closed
-      mapping = {} of Entity => Layout::Node
       active = Set(Entity).new
-      build = uninitialized Proc(Entity, Int32, Layout::Node)
-      build = ->(entity : Entity, depth : Int32) do
-        raise ArgumentError.new("UI depth/node limit exceeded") if depth > 64 || mapping.size >= 10_000
+      @layout_tree.begin_sync
+      sync_node = uninitialized Proc(Entity, Int32, Nil)
+      sync_node = ->(entity : Entity, depth : Int32) do
+        raise ArgumentError.new("UI depth/node limit exceeded") if depth > 64 || active.size >= 10_000
         raise ArgumentError.new("UI hierarchy cycle or multiple parents") unless active.add?(entity)
         style = entity[Style]? || raise ArgumentError.new("Every UI descendant requires a UI Style")
         if entity[Graphics::Components::Mask]? || entity[Graphics::Components::Viewport]? || entity[Graphics::Components::Surface]? || entity[Graphics::Components::Pattern]?
@@ -264,15 +270,23 @@ module Garnet::UI
         if rows = entity[VirtualRows]?
           rows.update(entity[Scroll].position)
         end
-        children = entity.children.reject(&.dead?).map { |child| build.call(child, depth + 1) }
-        label = entity[Caption]?.try(&.label)
-        measure = label.try { |value| ->(constraints : Layout::Constraints) { value.measure(constraints) } }
-        node = Layout::Node.new(layout_of(entity, style), children, measure)
-        mapping[entity] = node
-        node
+        live_children = entity.children.reject(&.dead?)
+        live_children.each { |child| sync_node.call(child, depth + 1) }
+        measure = nil.as(Proc(Layout::Constraints, Layout::Size)?)
+        measure_key = nil.as(UInt64?)
+        if rich = entity[RichCaption]?.try(&.label)
+          measure = ->(constraints : Layout::Constraints) { rich.measure(constraints) }
+          measure_key = rich.object_id
+        elsif label = entity[Caption]?.try(&.label)
+          measure = ->(constraints : Layout::Constraints) { label.measure(constraints) }
+          measure_key = label.object_id
+        end
+        @layout_tree.sync(entity, layout_of(entity, style), live_children, measure, measure_key)
+        nil
       end
-      layout = Layout.calculate(build.call(entity, 0), width, height, pixel_scale: pixel_scale)
-      boxes = mapping.to_h { |entity, node| {entity, layout[node]} }
+      sync_node.call(entity, 0)
+      @layout_tree.prune(active)
+      boxes = @layout_tree.calculate(entity, width, height, pixel_scale: pixel_scale)
       hidden_overlays = place_overlays(boxes, width, height)
       entries = [] of Region
       accessibility = [] of AccessibilityNode
@@ -316,7 +330,7 @@ module Garnet::UI
         end
         collect_attention(entity, region, visible, width, height, elements, badges, decorated)
         if visible && (semantics = entity[Semantics]?) && (bounds = Frame.clipped_bounds(region, width, height))
-          label = semantics.label || entity[Caption]?.try(&.label.text)
+          label = semantics.label || entity[Caption]?.try(&.label.text) || entity[RichCaption]?.try(&.label.plain_text)
           focused = region.interaction.try(&.focused.get) || false
           value = edit.try(&.buffer.text) || entity[TextInputHost]?.try(&.handler.value_text) || selected.try(&.value) || range.try(&.value.get.to_s) || progress.try(&.value)
           accessibility << AccessibilityNode.new(entity, semantics.role, label, value, bounds, enabled, focused, semantics.test_id)
@@ -367,6 +381,10 @@ module Garnet::UI
               progress.draw(canvas, content_width, box.height - 2*inset, theme)
             elsif field
               field.draw(canvas)
+            elsif rich = entity[RichCaption]?.try(&.label)
+              color = entity[Foreground]?.try { |foreground| theme.resolve(foreground.color).as(Garnet::Color) } || rich.color
+              link_color = theme.color?(:primary) || Garnet::Color.new(0.25_f32, 0.55_f32, 0.95_f32, 1_f32)
+              canvas.draw(rich.drawing({content_width - indicator_width, 1_f32}.max, color, link_color))
             elsif label = entity[Caption]?.try(&.label)
               color = entity[Foreground]?.try { |foreground| theme.resolve(foreground.color).as(Garnet::Color) } || label.color
               canvas.draw(label.drawing({content_width - indicator_width, 1_f32}.max, color))
@@ -394,10 +412,10 @@ module Garnet::UI
       interactions = entries.compact_map(&.interaction)
       (@owned - interactions).each &.close
       @owned = interactions
-      scopes = mapping.keys.compact_map { |member| member[Retained]?.try(&.scope) }
+      scopes = active.compact_map { |member| member[Retained]?.try(&.scope) }
       (@scopes - scopes).each &.close
       @scopes = scopes
-      @clips.reject! { |entity, _| !mapping.has_key?(entity) }
+      @clips.reject! { |entity, _| !active.includes?(entity) }
       if top = modal
         allowed = entries.select { |region| region.path.includes?(top) }.map(&.entity).to_set
         accessibility.select! { |entry| allowed.includes?(entry.entity) }
@@ -507,6 +525,7 @@ module Garnet::UI
       Signals.batch { @bounds.each { |observer| observer.rect.set(nil) } }
       @bounds.clear
       @clips.clear
+      @layout_tree.close
       @closed = true
     end
 

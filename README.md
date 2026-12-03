@@ -495,3 +495,10 @@ scale wheel lines.
 
 `UI::Label.new(text, family, 14)` and `Layout::Style.new(width: 140,
 padding: 8)` take any number; a number for a length means points.
+
+## Declarative UI, Themes, Rich Text, Incremental Layout & World-Space UI
+
+- **Incremental Yoga layout:** `UI::Root` retains a `Layout::Tree(Entity)` across frames, updating only dirty styles/children/measurements and skipping Yoga layout on unchanged frames (`Root#layout_stats`).
+- **Rich text:** `UI::RichLabel`, `UI::RichCaption`, and `UI::Widgets.rich_text` lay out attributed multi-span markup (`<b>`, `<i>`, `<u>`, `<s>`, `<color=#hex>`, `<size=N>`, `<link=target>`, `<icon=name/>`) with clickable link callbacks.
+- **Declarative `.theme.json` & `.ui.json`:** `UI::ThemeAsset` (`garnet-theme-v1`) defines design tokens (`colors`, `spacing`, `radii`, `typography`), and `UI::Declarative::Document` (`garnet-ui-v1`) instantiates retained widget trees with reactive signal bindings, localization keys, theme tokens, and action handlers (registered with `Content::Importer` as `"theme"` and `"ui"`).
+- **World-space UI:** `UI::WorldUI3D` renders a `UI` tree onto a 3D quad (`to_draw3d`) and raycasts 3D world rays into UI layout coordinates (`raycast`, `pointer_move`, `pointer_click`).
