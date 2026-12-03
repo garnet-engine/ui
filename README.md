@@ -244,6 +244,37 @@ presented layout through `router.navigate(direction)`. `frame.accessibility`
 publishes the clipped bounds, roles, labels, values, and focus state for host
 accessibility adapters.
 
+### Modifiers, canvas keys and pre-layout hooks
+
+`Router#modifiers` holds the keyboard modifiers currently down; `UI::Plugin`
+and `UI::GLFWInput` keep it current. Every `Event` carries them as
+`modifiers`, with `shift?`, `control?`, `alt?`, `super?` and `primary?` (the
+platform command modifier, `UI.primary_modifier`: ⌘ on macOS, Ctrl
+elsewhere), so a widget reads shift-click or Alt-drag from the event itself.
+`WheelHandler.event { |wheel| ... }` receives a `Wheel` with the position,
+deltas and the same modifier tests; the positional `WheelHandler.new` form
+still works.
+
+A focusable widget that takes keys but is not a text field (a node graph, a
+timeline) includes `KeyInputHandler` and attaches `KeyInputHost`. While it,
+or a non-text descendant, has focus, `Router#key(KeyStroke)` hands it each
+press, repeat and release first, innermost handler first. Return `true` to
+claim a key; unclaimed keys go on to Tab, arrows, Enter, Escape and then the
+application (editor shortcuts, gameplay). `key_focused?` reports the role;
+`editing_text?` and `captures_keyboard?` stay false, so typed text and IME
+composition reach only real text inputs. A handler that edits text for a
+moment (an inline search box) returns `true` from `accepts_text?` and then
+receives `text_input` like a field. `copy_text`, `cut_text` and the new
+`paste_text` reach its `copy_selection`, `cut_selection` and `paste_text`;
+both host adapters route ⌘/Ctrl-C, -X and -V there when the handler did not
+claim them. `TestDriver#press(key, modifiers)` drives the path in specs.
+
+`BeforeLayout.new { ... }` runs during `Root#layout` before the node's
+children are read, every frame, so a widget can rebuild semantic children
+(an accessibility overlay that follows a canvas) itself instead of asking the
+host to call a sync method. Keep the callback pull-based: compare revisions
+and return early.
+
 ## Styling and retained components
 
 Attach `UI::BoxStyle` to a panel, label, or control for solid and gradient

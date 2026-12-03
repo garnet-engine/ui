@@ -28,6 +28,14 @@ module Garnet::UI
   # answers, still reach gameplay actions. While a text field is focused the
   # UI claims every key.
   #
+  # A focused `KeyInputHandler` (a canvas widget) gets each key first and
+  # keeps the ones it claims; the rest go on to focus navigation and then
+  # gameplay. ⌘/Ctrl-C, -X and -V reach its clipboard methods when it did
+  # not claim them itself.
+  #
+  # The router's `Router#modifiers` follow the modifiers each key and mouse
+  # button event reports, so UI events carry them.
+  #
   # Click handlers reach the world through `Event#world`, or use
   # `Interaction#on_click_emit` and `#on_click_press`.
   class Plugin
@@ -108,6 +116,14 @@ module Garnet::UI
 
     private def claim(event : Input::Event, devices : Input::Devices) : Bool
       case event
+      when Input::KeyEvent
+        @router.modifiers = UI.track_modifiers(event.modifiers, event.key, event.transition)
+      when Input::MouseButtonEvent
+        @router.modifiers = event.modifiers
+      when Input::FocusEvent
+        @router.modifiers = Input::Modifiers::None unless event.focused
+      end
+      case event
       in Input::MouseMoveEvent
         @router.move(event.x, event.y, event.pointer)
         false
@@ -151,7 +167,7 @@ module Garnet::UI
         @router.blur unless event.focused
         false
       in Input::KeyEvent
-        dispatch(event, devices) || held_by_ui?(event.key)
+        dispatch(event, devices) || (!event.transition.release? && held_by_ui?(event.key))
       end
     end
 
@@ -178,6 +194,24 @@ module Garnet::UI
       shift = event.modifiers.shift?
       shortcut = event.modifiers.super? || event.modifiers.control?
       press = event.transition.press?
+      # Releases are offered but cannot be withheld: a focused canvas sees
+      # them, and nothing else acts on them.
+      if event.transition.release?
+        @router.key(KeyStroke.new(key, event.transition, @router.modifiers)) if @router.key_focused?
+        return false
+      end
+      if @router.key_focused?
+        return true if @router.key(KeyStroke.new(key, event.transition, @router.modifiers))
+        if shortcut && press
+          clipboard = devices.clipboard
+          case key
+          when .c? then return true if @router.copy_text { |value| clipboard.try &.text = value }
+          when .x? then return true if @router.cut_text { |value| clipboard.try &.text = value }
+          when .v? then return true if (text = clipboard.try(&.text)) && @router.paste_text(text)
+          else
+          end
+        end
+      end
       if shortcut && @router.editing_text?
         return true if !press && (key.c? || key.x? || key.v?)
         clipboard = devices.clipboard

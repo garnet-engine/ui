@@ -64,11 +64,24 @@ module Garnet::UI
   # its type (mouse, pen, touch or eraser), `#pressure` from 0 to 1, pen
   # `#tilt_x`/`#tilt_y` in degrees and `#in_range?`, so a brush widget can
   # read pen pressure from the same `PointerMove` events it already handles.
+  #
+  # Every event also carries the keyboard `#modifiers` held at the time,
+  # with `#shift?`, `#control?`, `#alt?`, `#super?` and the platform's
+  # command modifier `#primary?` (⌘ on macOS, Ctrl elsewhere), so a
+  # shift-click or an Alt-drag needs no host bookkeeping:
+  #
+  # ```
+  # canvas[UI::Interactive].state.on(:pointer_down) { |event| select(event.local_position, add: event.shift?) }
+  # ```
   class Event
+    include ModifierState
+
     getter kind : EventKind, target : Entity, x : Float32, y : Float32
     getter pointer_id : UInt64?
     # The pointing device behind this event, as of the latest pointer input.
     getter pointer : Garnet::Input::PointerInfo
+    # The keyboard modifiers held when the event was routed (`Router#modifiers`).
+    getter modifiers : Garnet::Input::Modifiers
     getter local_position : Tuple(Float32, Float32)?
     getter target_width : Float32
     property current_target : Entity
@@ -80,7 +93,8 @@ module Garnet::UI
 
     def initialize(@kind, @target, @x, @y, @deferred : Array(Proc(Nil)), @pointer_id = nil,
                    @local_position = nil, @target_width = 0_f32, @world : World? = nil,
-                   @pointer : Garnet::Input::PointerInfo = Garnet::Input::PointerInfo::MOUSE)
+                   @pointer : Garnet::Input::PointerInfo = Garnet::Input::PointerInfo::MOUSE,
+                   @modifiers : Garnet::Input::Modifiers = Garnet::Input::Modifiers::None)
       @current_target = target
     end
 
@@ -267,6 +281,11 @@ module Garnet::UI
     # The world that handlers reach through `Event#world`. `UI::Plugin` sets it.
     property world : World? = nil
 
+    # The keyboard modifiers currently held. Hosts update it as key and
+    # pointer input arrives (`UI::Plugin` and `UI::GLFWInput` do), and every
+    # routed `Event` and `Wheel` carries the value current at the time.
+    property modifiers : Garnet::Input::Modifiers = Garnet::Input::Modifiers::None
+
     def initialize(@on_error : Proc(Exception, Nil)? = nil)
     end
 
@@ -287,9 +306,56 @@ module Garnet::UI
       CursorShape::Arrow
     end
 
-    # Reports whether a valid editable control currently has focus.
+    # Reports whether a valid editable control currently has focus: a text
+    # field, a `TextInputHost`, or a `KeyInputHost` whose handler
+    # `KeyInputHandler#accepts_text?` right now.
     def editing_text? : Bool
-      !!@focused.try { |target| valid?(target) && (target.entity[Editable]? || target.entity[TextInputHost]?) }
+      !!@focused.try do |target|
+        valid?(target) && (text_target?(target.entity) || target.entity[KeyInputHost]?.try(&.handler.accepts_text?))
+      end
+    end
+
+    # Reports whether keys go to a `KeyInputHandler` first: the focused node
+    # or one of its ancestors has a `KeyInputHost`, and the focused node is
+    # not a text field. Hosts call `#key` then (see `#key`).
+    def key_focused? : Bool
+      !key_handlers.empty?
+    end
+
+    # Hands *stroke* to the focused `KeyInputHandler`s, innermost first, and
+    # reports whether one claimed it. Unclaimed keys are the host's to route
+    # on: to focus traversal, activation and escape, and then to application
+    # shortcuts or gameplay. Nothing is claimed while a text field has focus;
+    # text fields take keys through `#text_command`.
+    def key(stroke : KeyStroke) : Bool
+      handled = false
+      process do
+        prune
+        key_handlers.each do |handler|
+          if handler.handle_key(stroke)
+            handled = true
+            break
+          end
+        end
+      end
+      handled
+    end
+
+    # Pastes *value* into the focused text field or `KeyInputHandler`
+    # (`KeyInputHandler#paste_text`) and reports whether it was taken.
+    def paste_text(value : String) : Bool
+      return text_input(value) if editing_text? && !@focused.try(&.entity[KeyInputHost]?)
+      handled = false
+      process do
+        prune
+        key_handlers.each do |handler|
+          if handler.paste_text(value)
+            handled = true
+            break
+          end
+        end
+      end
+      handled
     end
 
     # Programmatically focuses *entity* when it is present and focusable in the current frame.
@@ -419,7 +485,7 @@ module Garnet::UI
           frame.scroll_path(x, y).reverse_each do |entity|
             break if remaining == 0 && remaining_x == 0
             if custom = entity[WheelHandler]?
-              cx, cy = custom.handler.call(x, y, remaining_x, remaining)
+              cx, cy = custom.call(Wheel.new(x, y, remaining_x, remaining, @modifiers))
               remaining_x -= cx
               remaining -= cy
               consumed += cy
@@ -538,6 +604,8 @@ module Garnet::UI
           elsif field = target.entity[Editable]?.try(&.field)
             field.buffer.commit(value)
             handled = true
+          elsif (keys = target.entity[KeyInputHost]?) && keys.handler.accepts_text?
+            handled = keys.handler.insert_text(value)
           end
         end
       end
@@ -642,6 +710,8 @@ module Garnet::UI
               write.call(value)
             end
             handled = true
+          else
+            handled = key_handlers.any? { |handler| handler.copy_selection { |value| write.call(value) } }
           end
         end
       end
@@ -658,6 +728,8 @@ module Garnet::UI
           elsif field = target.entity[Editable]?.try(&.field)
             field.buffer.cut(&write)
             handled = true
+          else
+            handled = key_handlers.any? { |handler| handler.cut_selection { |value| write.call(value) } }
           end
         end
       end
@@ -784,6 +856,20 @@ module Garnet::UI
       @frame.try(&.valid?(region)) || false
     end
 
+    private def text_target?(entity : Entity) : Bool
+      !!(entity[Editable]? || entity[TextInputHost]?)
+    end
+
+    # The `KeyInputHandler`s along the focused path, innermost first; none
+    # while a text field has focus.
+    private def key_handlers : Array(KeyInputHandler)
+      handlers = [] of KeyInputHandler
+      target = @focused || return handlers
+      return handlers if !valid?(target) || text_target?(target.entity)
+      target.path.reverse_each { |entity| entity[KeyInputHost]?.try { |host| handlers << host.handler } }
+      handlers
+    end
+
     private def updated_region(frame : Frame, previous : Region?) : Region?
       return unless previous
       frame.entries.find do |region|
@@ -891,7 +977,7 @@ module Garnet::UI
     end
 
     private def emit(kind : EventKind, region : Region, bubble = true, pointer_id : UInt64? = @touch_id, pointer_position = true) : Event
-      event = Event.new(kind, region.entity, @x, @y, @deferred, pointer_id, pointer_position ? region.local(@x, @y) : nil, region.width, @world, @pointer)
+      event = Event.new(kind, region.entity, @x, @y, @deferred, pointer_id, pointer_position ? region.local(@x, @y) : nil, region.width, @world, @pointer, @modifiers)
       begin
         # Snapshot all listeners before invoking any; additions wait for next event.
         listeners = region.path.map { |entity| {entity, entity[Interactive]?.try(&.state.listeners) || [] of Subscription} }

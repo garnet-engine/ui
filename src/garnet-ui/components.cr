@@ -88,10 +88,30 @@ module Garnet::UI
 
   # Custom 2D wheel-scroll receiver (e.g. virtualized code editors and canvases).
   # Receives `(x, y, delta_x, delta_y)` in layout units and returns `{consumed_x, consumed_y}`.
+  # `WheelHandler.event` receives a `Wheel` instead, which also carries the
+  # held modifiers.
   struct WheelHandler < Garnet::Component
-    getter handler : Proc(Float32, Float32, Float32, Float32, Tuple(Float32, Float32))
+    getter receiver : Proc(Wheel, Tuple(Float32, Float32))
 
-    def initialize(&@handler : Float32, Float32, Float32, Float32 -> Tuple(Float32, Float32))
+    def initialize(&handler : Float32, Float32, Float32, Float32 -> Tuple(Float32, Float32))
+      @receiver = ->(wheel : Wheel) { handler.call(wheel.x, wheel.y, wheel.delta_x, wheel.delta_y) }
+    end
+
+    protected def initialize(@receiver : Proc(Wheel, Tuple(Float32, Float32)))
+    end
+
+    # A handler that receives each `Wheel`, modifiers included:
+    #
+    # ```
+    # canvas << UI::WheelHandler.event { |wheel| wheel.primary? ? zoom(wheel) : pan(wheel) }
+    # ```
+    def self.event(&receiver : Wheel -> Tuple(Float32, Float32)) : WheelHandler
+      new(receiver)
+    end
+
+    # Calls the handler with *wheel* and returns `{consumed_x, consumed_y}`.
+    def call(wheel : Wheel) : Tuple(Float32, Float32)
+      @receiver.call(wheel)
     end
   end
 
