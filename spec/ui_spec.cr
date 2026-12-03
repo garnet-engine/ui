@@ -66,7 +66,7 @@ it "requires matching eligible down/up and cancels destroyed or detached owners"
   router.up
   count.should eq(0)
   subscription.active?.should be_false
-  button[U::Interactive].state.pressed.get.should be_false
+  button[U::Interactive].state.pressed?.should be_false
 end
 
 it "focuses buttons by keyboard and honors disabled ancestors and focus loss" do
@@ -75,14 +75,14 @@ it "focuses buttons by keyboard and honors disabled ancestors and focus loss" do
   button[U::Interactive].state.on(:click) { |_e| count += 1 }
   router.present(ui.layout(200_f32, 100_f32))
   router.tab
-  button[U::Interactive].state.focused.get.should be_true
+  button[U::Interactive].state.focused?.should be_true
   router.activate
   count.should eq(1)
   root << U::Style.new(enabled: false)
   router.activate
   count.should eq(1)
   router.blur
-  button[U::Interactive].state.focused.get.should be_false
+  button[U::Interactive].state.focused?.should be_false
 end
 
 it "uses presented geometry for hit tests and clips against transformed ancestors" do
@@ -121,13 +121,13 @@ it "allows generated clips to be toggled and restores hover after enabling" do
   root << U::Style.new(clip: true)
   router.present(ui.layout(200_f32, 100_f32))
   router.move(15_f32, 15_f32)
-  button[U::Interactive].state.hovered.get.should be_true
+  button[U::Interactive].state.hovered?.should be_true
   root << U::Style.new(enabled: false)
   router.activate
-  button[U::Interactive].state.hovered.get.should be_false
+  button[U::Interactive].state.hovered?.should be_false
   root << U::Style.new
   router.present(ui.layout(200_f32, 100_f32))
-  button[U::Interactive].state.hovered.get.should be_true
+  button[U::Interactive].state.hovered?.should be_true
 end
 
 it "rejects input outside the presented viewport even when a child overflows" do
@@ -212,7 +212,7 @@ it "cancels stale capture after reparenting without discarding a live widget's h
   second << button
   router.move(5_f32, 5_f32)
   subscription.active?.should be_true
-  state.pressed.get.should be_false
+  state.pressed?.should be_false
   router.present(ui.layout(100_f32, 100_f32))
   router.tab
   router.activate
@@ -374,7 +374,7 @@ it "routes the primary touch and cancels capture without clicking" do
   router.touch(8_u64, :begin, 15_f32, 15_f32).should be_true
   router.touch(9_u64, :begin, 20_f32, 15_f32).should be_false
   router.touch(8_u64, :cancel, 15_f32, 15_f32).should be_true
-  button[U::Interactive].state.pressed.get.should be_false
+  button[U::Interactive].state.pressed?.should be_false
   router.touch(9_u64, :begin, 15_f32, 15_f32).should be_true
   router.touch(9_u64, :end, 15_f32, 15_f32).should be_true
   calls.should eq([{U::EventKind::PointerCancel, 8_u64}, {U::EventKind::Click, 9_u64}])
@@ -391,9 +391,9 @@ it "moves focus spatially and exposes semantic roles from the presented layout" 
   frame = ui.layout(200_f32, 100_f32)
   router.present(frame)
   router.tab
-  top[U::Interactive].state.focused.get.should be_true
+  top[U::Interactive].state.focused?.should be_true
   router.navigate(:down).should be_true
-  next_button[U::Interactive].state.focused.get.should be_true
+  next_button[U::Interactive].state.focused?.should be_true
   frame.accessibility.find { |node| node.label == "Next" }.not_nil!.role.should eq(U::Role::Button)
 ensure
   router.try &.close

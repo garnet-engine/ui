@@ -7,7 +7,6 @@ require "garnet-platform-glfw"
 
 alias UI = Garnet::UI
 alias L = Garnet::Layout
-alias S = Garnet::Signals
 alias G = Garnet::Graphics
 
 font = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))
@@ -24,23 +23,21 @@ heading << UI::Foreground.new(:foreground)
 toolbar << heading
 
 button_style = UI::Style.new(layout: L::Style.new(height: L::Length.points(34_f32), padding: 6_f32))
-dialog_shown = S::State(Bool).new(false)
-commands_shown = S::State(Bool).new(false)
+dialog = UI::Widgets.dialog(root, 340_f32, 115_f32, label: "Confirmation")
 commands = [
   UI::MenuAction.new(title.call("Use dark theme"), -> { view.theme = UI::Theme.dark; nil }),
   UI::MenuAction.new(title.call("Use light theme"), -> { view.theme = UI::Theme.light; nil }),
-  UI::MenuAction.new(title.call("Show confirmation"), -> { dialog_shown.set(true); nil }),
+  UI::MenuAction.new(title.call("Show confirmation"), -> { dialog << UI::Shown.new(true); nil }),
 ]
-{ {"Commands", commands_shown}, {"Dialog", dialog_shown} }.each do |text, state|
+palette = UI::Widgets.command_palette(root, commands, family)
+{ {"Commands", palette}, {"Dialog", dialog} }.each do |text, target|
   action = UI::Widgets.button(title.call(text), button_style)
   action << UI::Foreground.new(:foreground)
   action << UI::BoxStyle.new(fill: :accent, radius: 6_f32)
-  action[UI::Interactive].state.on(:click) { |event| event.defer { state.set(true); nil } }
+  action[UI::Interactive].state.on(:click) { |event| event.defer { target << UI::Shown.new(true); nil } }
   toolbar << action
 end
-UI::Widgets.command_palette(root, commands_shown, commands, family)
 
-dialog = UI::Widgets.dialog(root, dialog_shown, 340_f32, 115_f32, label: "Confirmation")
 message = UI::Widgets.label(title.call("Save these settings?"))
 message << UI::Foreground.new(:foreground)
 dialog << message
@@ -48,7 +45,7 @@ confirm = UI::Widgets.button(title.call("Save"), button_style)
 confirm << UI::Foreground.new(:foreground)
 confirm[UI::Interactive].state.on(:click) do |event|
   event.defer do
-    dialog_shown.set(false)
+    dialog << UI::Shown.new(false)
     UI::Widgets.toast(root, title.call("Settings saved"))
     nil
   end
@@ -56,23 +53,24 @@ end
 dialog << confirm
 
 controls = UI::Widgets.scroll_view(L::Style.new(grow: 1_f32, gap: 6_f32, padding: 12_f32))
-checked = S::State(Bool).new(false)
-amount = S::State(Float32).new(0.6_f32)
-controls << UI::Widgets.checkbox(checked, title.call("Enable hints"))
-controls << UI::Widgets.switch(S::State(Bool).new(true), title.call("Sound"))
-controls << UI::Widgets.slider(amount)
-controls << UI::Widgets.progress(amount, label: "Volume")
-controls << UI::Widgets.number_input(S::State(Float32).new(3_f32), family, minimum: 0_f32, maximum: 10_f32)
+controls << UI::Widgets.checkbox(title.call("Enable hints"))
+controls << UI::Widgets.switch(title.call("Sound"), checked: true)
+volume = UI::Widgets.slider(0.6_f32)
+controls << volume
+# The progress bar follows the slider's `Amount` through a field binding.
+meter = UI::Widgets.progress(0.6_f32, label: "Volume")
+meter << UI::Bind.value(UI::Amount, UI.field(volume, UI::Amount, value))
+controls << meter
+controls << UI::Widgets.number_input(3_f32, family, minimum: 0_f32, maximum: 10_f32)
 controls << UI::Widgets.text_field(UI::TextField.new("", family))
-mode = UI::Widgets.select(root, [:windowed, :fullscreen], [title.call("Windowed"), title.call("Fullscreen")], S::State(Symbol).new(:windowed))
+mode = UI::Widgets.select(root, [title.call("Windowed"), title.call("Fullscreen")])
 controls << mode
 UI::Widgets.tooltip(root, mode, title.call("Choose display mode"), width: 200_f32)
-controls << UI::Widgets.radio_group([:fast, :fine], [title.call("Fast"), title.call("Fine")], S::State(Symbol).new(:fine))
-controls << UI::Widgets.toggle_group([:music, :voice], [title.call("Music"), title.call("Voice")], S::State(Set(Symbol)).new(Set{:music}))
+controls << UI::Widgets.radio_group([title.call("Fast"), title.call("Fine")], selected: 1)
+controls << UI::Widgets.toggle_group([title.call("Music"), title.call("Voice")], selected: [0])
 controls << UI::Widgets.accordion(
   [title.call("Advanced"), title.call("About")],
-  [UI::Widgets.label(title.call("Input settings")), UI::Widgets.label(title.call("Garnet’s retained flex layout"))],
-  S::State(Int32?).new(nil)
+  [UI::Widgets.label(title.call("Input settings")), UI::Widgets.label(title.call("Garnet’s retained flex layout"))]
 )
 
 table = UI::Widgets.panel(UI::Style.new(layout: L::Style.new(grow: 1_f32, padding: 12_f32)))
@@ -89,7 +87,7 @@ tree = UI::Widgets.tree([
     UI::TreeItem.new(:scenes, title.call("Scenes")),
     UI::TreeItem.new(:models, title.call("Models")),
   ]),
-], S::State(Symbol?).new(nil))
+])
 
 dock = UI::DockLayout.new([
   UI::DockPanel.new(:controls, title.call("Controls"), controls),

@@ -116,7 +116,7 @@ module Garnet::UI
   end
 
   # Declarative `.ui.json` (`garnet-ui-v1`) retained widget tree format with
-  # reactive signal bindings, localization keys, theme tokens, and action links.
+  # value bindings, localization keys, theme tokens, and action links.
   module Declarative
     SCHEMA  = "garnet-ui-v1"
     VERSION = 1
@@ -127,14 +127,16 @@ module Garnet::UI
     class MountContext
       getter fonts : Text::RichFontSet
       getter theme : Theme
-      getter signals : Hash(String, Signals::Readable(String))
+      # The values nodes with a `"bind"` key show, by key. Each becomes a
+      # `Bind` on the node, read when its revision moves.
+      getter values : Hash(String, Target(String))
       getter messages : Garnet::Localization::Messages?
       getter locale : String
       getter on_action : Proc(String, Nil)?
 
       def initialize(fonts : Text::RichFontSet | Text::FontFamily,
                      @theme : Theme = Theme.dark,
-                     @signals : Hash(String, Signals::Readable(String)) = {} of String => Signals::Readable(String),
+                     @values : Hash(String, Target(String)) = {} of String => Target(String),
                      @messages : Garnet::Localization::Messages? = nil,
                      @locale : String = "en",
                      @on_action : Proc(String, Nil)? = nil)
@@ -406,7 +408,7 @@ module Garnet::UI
       end
 
       # Instantiates the declarative tree into live `Garnet::Entity` widgets
-      # wired with signals, localization, theme tokens, and action handlers.
+      # wired with value bindings, localization, theme tokens, and action handlers.
       def instantiate(context : MountContext) : Tuple(Entity, Scope)
         scope = Scope.new
         root_entity = build_node(@root, context, scope)
@@ -448,8 +450,10 @@ module Garnet::UI
         style = spec.style.to_ui_style(ctx.theme)
         size = spec.style.resolved_font_size(ctx.theme)
         color = spec.style.resolved_foreground(ctx.theme)
-        if (bind_key = spec.bind) && (sig = ctx.signals[bind_key]?)
-          return Widgets.label(scope, sig, ctx.fonts.regular, size, color, style)
+        if (bind_key = spec.bind) && (target = ctx.values[bind_key]?)
+          entity = Widgets.label(Label.new(target.read, ctx.fonts.regular, size, color), style)
+          entity << Bind.value(LabelText, target)
+          return entity
         end
         Widgets.label(Label.new(ctx.resolve_text(spec), ctx.fonts.regular, size, color), style)
       end
@@ -465,8 +469,8 @@ module Garnet::UI
                  else
                    Widgets.rich_text(make_label.call(ctx.resolve_text(spec)), style)
                  end
-        if (bind_key = spec.bind) && (sig = ctx.signals[bind_key]?)
-          scope.bind(sig) { |value| entity << RichCaption.new(make_label.call(value), on_action) }
+        if (bind_key = spec.bind) && (target = ctx.values[bind_key]?)
+          entity << Bind.new(Apply(String).new(target) { |node, value| node << RichCaption.new(make_label.call(value), on_action) })
         end
         entity
       end
@@ -478,8 +482,8 @@ module Garnet::UI
         text = ctx.resolve_text(spec)
         label = text.empty? ? nil : Label.new(text, ctx.fonts.regular, size, color)
         entity = Widgets.button(label, style)
-        if (bind_key = spec.bind) && (sig = ctx.signals[bind_key]?)
-          scope.bind(sig) { |value| entity << Caption.new(Label.new(value, ctx.fonts.regular, size, color)) }
+        if (bind_key = spec.bind) && (target = ctx.values[bind_key]?)
+          entity << Bind.new(Apply(String).new(target) { |node, value| node << Caption.new(Label.new(value, ctx.fonts.regular, size, color)) })
         end
         if (action = spec.action) && (handler = ctx.on_action)
           entity[Interactive].state.on(EventKind::Click) { |_| handler.call(action) }
@@ -489,8 +493,8 @@ module Garnet::UI
 
       private def build_progress(spec : NodeSpec, ctx : MountContext) : Entity
         entity = Widgets.panel(spec.style.to_ui_style(ctx.theme))
-        val = (spec.value || 0_f32).clamp(0_f32, 1_f32)
-        entity << ProgressIndicator.new(-> { val })
+        entity << Amount.new((spec.value || 0_f32).clamp(0_f32, 1_f32))
+        entity << ProgressIndicator.new
         entity << Semantics.new(:progress_bar)
         entity
       end

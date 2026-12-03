@@ -200,11 +200,18 @@ module Garnet::UI
     end
   end
 
-  # Holds a node's observable pointer and keyboard state and event listeners.
+  # Holds a node's pointer and keyboard state and event listeners.
+  #
+  # The router writes `#hovered?`, `#pressed?` and `#focused?`; `#revision`
+  # increments whenever one of them changes. `StateSystem` mirrors them into
+  # the `Hovered`, `Pressed` and `Focused` components each frame, which is
+  # what stylesheets and systems read.
   class Interaction
-    getter hovered : Signals::State(Bool) = Signals::State.new(false)
-    getter pressed : Signals::State(Bool) = Signals::State.new(false)
-    getter focused : Signals::State(Bool) = Signals::State.new(false)
+    getter? hovered = false
+    getter? pressed = false
+    getter? focused = false
+    # Increments whenever `#hovered?`, `#pressed?` or `#focused?` changes.
+    getter revision = 0_u64
     getter? focusable : Bool
     getter? closed = false
     @listeners = [] of Subscription
@@ -239,12 +246,28 @@ module Garnet::UI
       @listeners.dup
     end
 
+    # Sets whether the pointer is over the node or one of its descendants.
+    def hovered=(value : Bool) : Bool
+      @revision &+= 1 unless value == @hovered
+      @hovered = value
+    end
+
+    # Sets whether a press that began on the node is held.
+    def pressed=(value : Bool) : Bool
+      @revision &+= 1 unless value == @pressed
+      @pressed = value
+    end
+
+    # Sets whether the node has keyboard focus.
+    def focused=(value : Bool) : Bool
+      @revision &+= 1 unless value == @focused
+      @focused = value
+    end
+
     protected def reset
-      Signals.batch do
-        hovered.set(false)
-        pressed.set(false)
-        focused.set(false)
-      end
+      self.hovered = false
+      self.pressed = false
+      self.focused = false
     end
 
     # Cancels registered callbacks and resets pointer and focus state.
@@ -455,12 +478,12 @@ module Garnet::UI
           next
         end
         if target = @pointer_known ? @frame.try(&.hit(@x, @y)) : nil
-          @pressed.try { |old| old.interaction.not_nil!.pressed.set(false) }
+          @pressed.try { |old| old.interaction.not_nil!.pressed = false }
           @pressed = target
-          target.interaction.not_nil!.pressed.set(true)
+          target.interaction.not_nil!.pressed = true
           event = emit(EventKind::PointerDown, target)
           if event.default_prevented?
-            target.interaction.not_nil!.pressed.set(false)
+            target.interaction.not_nil!.pressed = false
             @pressed = nil
           elsif valid?(target) && target.interaction.not_nil!.focusable?
             focus(target)
@@ -511,7 +534,7 @@ module Garnet::UI
         prune
         pressed = @pressed
         @pressed = nil
-        pressed.try { |region| region.interaction.not_nil!.pressed.set(false) }
+        pressed.try { |region| region.interaction.not_nil!.pressed = false }
         hit = @pointer_known ? @frame.try(&.hit(@x, @y)) : nil
         if target = pressed || hit
           event = emit(EventKind::PointerUp, target)
@@ -618,12 +641,12 @@ module Garnet::UI
       process do
         prune
         if (direction.left? || direction.right?) && (branch = @focused.try { |region| region.entity[TreeBranch]? })
-          branch.open.set(direction.right?)
+          branch.open(direction.right?)
           changed = true
           next
         end
-        if (direction.up? || direction.down?) && (numeric = @focused.try { |region| region.entity[NumericInput]? })
-          numeric.adjust(direction.up? ? 1 : -1)
+        if (direction.up? || direction.down?) && (focused = @focused) && (numeric = focused.entity[NumericInput]?)
+          numeric.adjust(focused.entity, direction.up? ? 1 : -1)
           changed = true
           next
         end
@@ -634,8 +657,8 @@ module Garnet::UI
             next
           end
         end
-        if (direction.left? || direction.right?) && (range = @focused.try { |region| region.entity[RangeControl]? })
-          range.adjust(direction.left? ? -1 : 1)
+        if (direction.left? || direction.right?) && (focused = @focused) && (range = focused.entity[RangeControl]?)
+          range.adjust(focused.entity, direction.left? ? -1 : 1)
           changed = true
           next
         end
@@ -881,13 +904,13 @@ module Garnet::UI
     private def cancel_pressed : Nil
       pressed, @pressed = @pressed, nil
       if pressed
-        pressed.interaction.try(&.pressed.set(false))
+        pressed.interaction.try(&.pressed = false)
         emit(EventKind::PointerCancel, pressed) if valid?(pressed)
       end
     end
 
     private def clear_hover : Nil
-      @hover.each { |entity| entity[Interactive]?.try(&.state.hovered.set(false)) }
+      @hover.each { |entity| entity[Interactive]?.try(&.state.hovered = false) }
       @hover.clear
       @pointer_known = false
     end
@@ -921,13 +944,13 @@ module Garnet::UI
       end
       if pressed = @pressed
         unless valid?(pressed)
-          pressed.interaction.try(&.pressed.set(false))
+          pressed.interaction.try(&.pressed = false)
           @pressed = nil
         end
       end
       if focused = @focused
         unless valid?(focused)
-          focused.interaction.try(&.focused.set(false))
+          focused.interaction.try(&.focused = false)
           focused.text_field.try(&.field.buffer.cancel_composition)
           @focused = nil
         end
@@ -943,12 +966,12 @@ module Garnet::UI
       old = @focused
       @focused = target
       if old
-        old.interaction.not_nil!.focused.set(false)
+        old.interaction.not_nil!.focused = false
         old.text_field.try(&.field.buffer.cancel_composition)
         emit(EventKind::Blur, old, false) if valid?(old)
       end
       if target && valid?(target)
-        target.interaction.not_nil!.focused.set(true)
+        target.interaction.not_nil!.focused = true
         emit(EventKind::Focus, target, false)
       end
     end
@@ -960,18 +983,16 @@ module Garnet::UI
       path = hit.try(&.path) || [] of Entity
       previous = @hover
       @hover = path
-      Signals.batch do
-        (previous - path).reverse_each do |entity|
-          entity[Interactive]?.try(&.state.hovered.set(false))
-          if region = frame.entries.find { |entry| entry.entity.same?(entity) }
-            emit(EventKind::HoverLeave, region, false) if frame.valid?(region)
-          end
+      (previous - path).reverse_each do |entity|
+        entity[Interactive]?.try(&.state.hovered = false)
+        if region = frame.entries.find { |entry| entry.entity.same?(entity) }
+          emit(EventKind::HoverLeave, region, false) if frame.valid?(region)
         end
-        (path - previous).each do |entity|
-          entity[Interactive]?.try(&.state.hovered.set(true))
-          if region = frame.entries.find { |entry| entry.entity.same?(entity) }
-            emit(EventKind::HoverEnter, region, false) if frame.valid?(region)
-          end
+      end
+      (path - previous).each do |entity|
+        entity[Interactive]?.try(&.state.hovered = true)
+        if region = frame.entries.find { |entry| entry.entity.same?(entity) }
+          emit(EventKind::HoverEnter, region, false) if frame.valid?(region)
         end
       end
     end

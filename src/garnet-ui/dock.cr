@@ -32,7 +32,7 @@ module Garnet::UI
   end
 
   # A reusable workspace of tab groups and resizable splits. Panel entities
-  # move between groups with their children, signals and interaction intact.
+  # move between groups with their children, components and interaction intact.
   class DockLayout
     private abstract class Node
     end
@@ -40,7 +40,7 @@ module Garnet::UI
     private class Tabs < Node
       getter panels : Array(Symbol)
       property active : Symbol
-      getter collapsed = Signals::State(Bool).new(false)
+      property? collapsed = false
 
       def initialize(@panels, @active)
       end
@@ -48,11 +48,21 @@ module Garnet::UI
 
     private class Split < Node
       property first : Node, second : Node
-      getter ratio : Signals::State(Float32)
       getter? vertical : Bool
+      # The split pane built for this node; its `Amount` is the live ratio.
+      property pane : Entity? = nil
 
-      def initialize(@first, @second, @vertical, ratio : Float32)
-        @ratio = Signals::State(Float32).new(ratio)
+      def initialize(@first, @second, @vertical, @ratio : Float32)
+      end
+
+      # The ratio the user left the pane at, or the initial one.
+      def ratio : Float32
+        @pane.try { |pane| pane[Amount]?.try(&.value) } || @ratio
+      end
+
+      # Keeps the current ratio across a rebuild.
+      def retain_ratio : Nil
+        @ratio = ratio
       end
     end
 
@@ -104,8 +114,8 @@ module Garnet::UI
     @panels : Hash(Symbol, DockPanel)
     @body : Entity?
     @mounted = {} of Symbol => Entity
-    @workspace_bounds = Bounds.new
-    @tab_bounds = {} of Tabs => Bounds
+    @tab_regions = {} of Tabs => Entity
+    @collapsing_regions = Set(Tabs).new
     @headers = {} of Symbol => Entity
     @collapse_buttons = {} of Tabs => Tuple(Entity, DockSide)
     @sidebar_collapse_buttons = {} of Tabs => Tuple(Entity, DockSide)
@@ -138,7 +148,7 @@ module Garnet::UI
       @collapsible_panels = collapsible_panels.to_set
       @layout = Tabs.new(ids, ids.first)
       @entity = Widgets.panel(style)
-      @entity << @workspace_bounds
+      @entity << Bounds.new
       rebuild
     end
 
@@ -188,7 +198,7 @@ module Garnet::UI
 
     def active?(id : Symbol) : Bool
       group = leaves(@layout).find { |tabs| tabs.panels.includes?(id) }
-      !!group && group.active == id && !group.collapsed.get
+      !!group && group.active == id && !group.collapsed?
     end
 
     # Updates the displayed tab caption for *id* (e.g. contextual sidebar switching).
@@ -203,14 +213,14 @@ module Garnet::UI
 
     def collapsed?(id : Symbol) : Bool
       group = leaves(@layout).find { |tabs| tabs.panels.includes?(id) }
-      group.try(&.collapsed.get) || false
+      group.try(&.collapsed?) || false
     end
 
     # Hides a split group's contents while preserving its open size.
     def collapse(id : Symbol, collapsed : Bool) : Bool
       group = leaves(@layout).find { |tabs| tabs.panels.includes?(id) }
       return false unless group && (@collapse_buttons.has_key?(group) || @collapsible_groups.includes?(group) || legacy_lower_dock?(@layout, group))
-      group.collapsed.set(collapsed)
+      group.collapsed = collapsed
       activate(group, group.active, expand: false)
       true
     end
@@ -235,8 +245,8 @@ module Garnet::UI
         replacement = Split.new(first, second, side.top? || side.bottom?, ratio)
         @layout = replace(@layout, destination, replacement)
       end
-      source.collapsed.set(false)
-      destination.collapsed.set(false)
+      source.collapsed = false
+      destination.collapsed = false
       @layout = prune(@layout).not_nil!
       rebuild
       true
@@ -255,9 +265,9 @@ module Garnet::UI
     private def capture(node : Node) : DockState
       case node
       when Tabs
-        DockStackState.new(node.panels, node.active, collapsed: node.collapsed.get)
+        DockStackState.new(node.panels, node.active, collapsed: node.collapsed?)
       when Split
-        DockSplitState.new(capture(node.first), capture(node.second), node.ratio.get, node.vertical?)
+        DockSplitState.new(capture(node.first), capture(node.second), node.ratio, node.vertical?)
       else
         raise Error.new("Unknown dock node")
       end
@@ -268,7 +278,7 @@ module Garnet::UI
       when DockStackState
         raise ArgumentError.new("Dock stack must contain its active panel") unless state.panels.includes?(state.active)
         stack = Tabs.new(state.panels.to_a.dup, state.active)
-        stack.collapsed.set(state.collapsed?)
+        stack.collapsed = state.collapsed?
         stack
       when DockSplitState
         raise ArgumentError.new("Dock split ratio must be in 0.1..0.9") unless 0.1_f32 <= state.ratio <= 0.9_f32
@@ -348,11 +358,27 @@ module Garnet::UI
       collect_sidebar_restore_targets(node.second)
     end
 
+    # Marks *group*'s region as one its split pane collapses to a rail.
+    private def collapsing(group : Tabs) : Nil
+      @collapsing_regions << group
+      @tab_regions[group]?.try { |region| StateSystem.mark(region, Collapsed, group.collapsed?) }
+    end
+
+    private def each_split(node : Node, &block : Split ->) : Nil
+      if node.is_a?(Split)
+        block.call(node)
+        each_split(node.first, &block)
+        each_split(node.second, &block)
+      end
+    end
+
     private def rebuild : Nil
       clear_drag
       @mounted.each { |id, slot| slot.delete(@panels[id].content) }
       @mounted.clear
-      @tab_bounds.clear
+      each_split(@layout, &.retain_ratio)
+      @tab_regions.clear
+      @collapsing_regions.clear
       @headers.clear
       @collapse_buttons.clear
       @sidebar_collapse_buttons.clear
@@ -392,22 +418,23 @@ module Garnet::UI
         first_side, second_side = node.vertical? ? {DockSide::Top, DockSide::Bottom} : {DockSide::Left, DockSide::Right}
         first = widget(node.first, first_side)
         second = widget(node.second, second_side)
-        first_closed = node.first.as?(Tabs).try do |group|
-          group.collapsed if @collapse_buttons.has_key?(group) || @collapsible_groups.includes?(group)
+        if (group = node.first.as?(Tabs)) && (@collapse_buttons.has_key?(group) || @collapsible_groups.includes?(group))
+          collapsing(group)
         end
-        second_closed = node.second.as?(Tabs).try do |group|
-          group.collapsed if @collapse_buttons.has_key?(group) || @collapsible_groups.includes?(group) || legacy_lower_dock?(node, group)
+        if (group = node.second.as?(Tabs)) && (@collapse_buttons.has_key?(group) || @collapsible_groups.includes?(group) || legacy_lower_dock?(node, group))
+          collapsing(group)
         end
         extent = if !node.vertical? && @hide_collapsed_sidebars
                    0_f32
                  else
                    @collapsible_panels.empty? ? 30_f32 : RAIL_WIDTH
                  end
-        Widgets.split_pane(first, second, node.ratio,
+        pane = Widgets.split_pane(first, second, node.ratio,
           vertical: node.vertical?, resizable: resizable, divider: DIVIDER_WIDTH,
-          collapsed_first: first_closed, collapsed_second: second_closed,
           collapsed_extent: extent,
           layout: Layout::Style.new(grow: 1_f32, min_width: 0_f32, min_height: 0_f32, basis: 0_f32))
+        node.pane = pane
+        pane
       when Tabs
         tabs(node, side)
       else
@@ -418,9 +445,8 @@ module Garnet::UI
     private def tabs(group : Tabs, side : DockSide?) : Entity
       region = Widgets.panel(Style.new(layout: Layout::Style.new(grow: 1_f32, min_width: 0_f32, min_height: 0_f32, basis: 0_f32), clip: true))
       region << DockRegion.new
-      bounds = Bounds.new
-      @tab_bounds[group] = bounds
-      region << bounds
+      @tab_regions[group] = region
+      region << Bounds.new
       if @underlined_tabs
         bar = Widgets.panel(Style.new(layout: Layout::Style.new(direction: :row, padding: 3_f32, gap: 3_f32, align: :center, shrink: 0_f32)))
         bar << TabBar.new
@@ -479,7 +505,7 @@ module Garnet::UI
       elsif sidebar_edge && side.try(&.right?)
         bar << sidebar_toggle_button(group, DockSide::Right, restore: false)
       elsif !collapsible && !legacy_lower_dock?(@layout, group)
-        group.collapsed.set(false)
+        group.collapsed = false
       end
       if trailing_restores
         trailing_restores.each do |target|
@@ -504,7 +530,7 @@ module Garnet::UI
       button << DockToggle.new
       state = button[Interactive].state
       state.on(:click) do |event|
-        event.defer { collapse(group.active, !group.collapsed.get); nil }
+        event.defer { collapse(group.active, !group.collapsed?); nil }
       end
       if restore
         @restore_buttons[group] = {button, side}
@@ -518,7 +544,7 @@ module Garnet::UI
     private def sync_sidebar_toggle(group : Tabs) : Nil
       active = group.active
       title = @panels[active].title.text
-      collapsed = group.collapsed.get
+      collapsed = group.collapsed?
       if control = @sidebar_collapse_buttons[group]?
         button, side = control
         unless button.dead?
@@ -543,16 +569,19 @@ module Garnet::UI
       button << DockCollapse.new
       button << CursorHint.new(:hand)
       button[Interactive].state.on(:click) do |event|
-        event.defer { collapse(group.active, !group.collapsed.get); nil }
+        event.defer { collapse(group.active, !group.collapsed?); nil }
       end
       @collapse_buttons[group] = {button, side}
       button
     end
 
     private def activate(group : Tabs, active : Symbol, *, expand = true) : Nil
-      group.collapsed.set(false) if expand
+      group.collapsed = false if expand
       group.active = active
-      collapsed = group.collapsed.get
+      collapsed = group.collapsed?
+      if @collapsing_regions.includes?(group) && (region = @tab_regions[group]?)
+        StateSystem.mark(region, Collapsed, collapsed)
+      end
       hide_tabs = false
       if control = @collapse_buttons[group]?
         button, side = control
@@ -588,7 +617,7 @@ module Garnet::UI
         @drag = TabDrag.new(id, event.x, event.y)
       end
       state.on(:pointer_move) do |event|
-        next unless state.pressed.get && (drag = @drag) && drag.panel == id
+        next unless state.pressed? && (drag = @drag) && drag.panel == id
         @dragging ||= drag.crossed_threshold?(event.x, event.y)
         show_drop(drop_target(group, id, event.x, event.y)) if @dragging
       end
@@ -653,13 +682,13 @@ module Garnet::UI
     end
 
     private def drop_target(source : Tabs, id : Symbol, x : Float32, y : Float32) : Drop?
-      return unless (workspace = @workspace_bounds.rect.get) && contains?(workspace, x, y)
+      return unless (workspace = @entity[Bounds]?.try(&.rect)) && contains?(workspace, x, y)
       nearest = nil.as(Drop?)
       nearest_distance = DIVIDER_WIDTH
-      @tab_bounds.each do |group, observer|
-        next unless bounds = observer.rect.get
+      @tab_regions.each do |group, region|
+        next unless bounds = region[Bounds]?.try(&.rect)
         if contains?(bounds, x, y)
-          if label = group.panels.find { |panel| @headers[panel][Bounds].rect.get.try { |rect| contains?(rect, x, y) } }
+          if label = group.panels.find { |panel| @headers[panel][Bounds]?.try(&.rect).try { |rect| contains?(rect, x, y) } }
             target = Drop.new(group, label, :center)
           else
             u, v = (x - bounds.x) / bounds.width, (y - bounds.y) / bounds.height

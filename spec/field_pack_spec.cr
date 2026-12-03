@@ -18,7 +18,7 @@ describe Garnet::Examples::FieldPack::View do
     driver.frame.find(test_id: "item-1").should be_empty
     driver.click(test_id: "item-2")
     driver.click(test_id: "pin")
-    view.pinned.get.try(&.id).should eq(2)
+    view.pinned.try(&.id).should eq(2)
     driver.click(test_id: "settings")
     driver.router.captures_keyboard?.should be_true
     driver.click(test_id: "traveler")
@@ -29,7 +29,7 @@ describe Garnet::Examples::FieldPack::View do
     driver.escape.should be_true
     driver.refresh.accessibility.find(&.test_id.==("settings")).try(&.focused).should be_true
     view.traveler.buffer.text.should eq("Marin")
-    view.pinned.get.try(&.id).should eq(2)
+    view.pinned.try(&.id).should eq(2)
   ensure
     driver.try &.close
   end

@@ -115,7 +115,7 @@ module Garnet::UI
     end
   end
 
-  # Named styles can be shared by widgets and selected by a reactive value.
+  # Named styles can be shared by widgets and selected by name.
   class StyleVariants
     @styles : Hash(Symbol, BoxStyle)
 
@@ -379,11 +379,22 @@ module Garnet::UI
     end
   end
 
+  # Asks layout to record the node's visible screen rectangle. Add
+  # `Bounds.new`; after each layout `#rect` holds the clipped rectangle, or
+  # nil while the node is hidden or not laid out. Layout replaces the
+  # component only when the rectangle changes, so its World revision says
+  # when it did.
   struct Bounds < Garnet::Component
-    getter rect : Signals::State(Layout::Rect?)
+    getter rect : Layout::Rect?
 
-    def initialize
-      @rect = Signals::State(Layout::Rect?).new(nil)
+    def initialize(@rect : Layout::Rect? = nil)
+    end
+
+    # :nodoc:
+    def self.record(entity : Entity, rect : Layout::Rect?) : Nil
+      return if entity.dead?
+      current = entity[Bounds]? || return
+      entity << new(rect) unless current.rect == rect
     end
   end
 end

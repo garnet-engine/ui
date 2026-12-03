@@ -5,7 +5,6 @@ require "garnet-text-harfbuzz"
 require "harfbuzz/testing"
 
 alias WidgetUI = Garnet::UI
-alias WidgetSignals = Garnet::Signals
 
 private def widget_family
   font = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))
@@ -15,16 +14,17 @@ end
 describe "UI widget builders" do
   it "selects a menu item using only keyboard input" do
     root = WidgetUI::Widgets.panel
-    model = WidgetSignals::State(Int32).new(1)
     family = widget_family
     labels = ["Low", "High"].map { |text| WidgetUI::Label.new(text, family) }
-    root << WidgetUI::Widgets.select(root, [1, 2], labels, model)
+    trigger = WidgetUI::Widgets.select(root, labels, selected: 0)
+    root << trigger
     driver = WidgetUI::TestDriver.new(root, 140_f32, 120_f32)
     driver.key(:tab)
     driver.key(:enter)
     driver.key(:down)
     driver.key(:enter)
-    model.get.should eq(2)
+    trigger[WidgetUI::Choice].value.should eq(1)
+    driver.frame.find(role: :combo_box, label: "High").size.should eq(1)
     driver.frame.find(role: :menu).should be_empty
   ensure
     driver.try &.close
@@ -51,15 +51,15 @@ describe "UI widget builders" do
 
   it "commits and clamps edited numeric values" do
     root = WidgetUI::Widgets.panel
-    value = WidgetSignals::State(Float32).new(2_f32)
-    root << WidgetUI::Widgets.number_input(value, widget_family, minimum: 0_f32, maximum: 10_f32)
+    input = WidgetUI::Widgets.number_input(2_f32, widget_family, minimum: 0_f32, maximum: 10_f32)
+    root << input
     root << WidgetUI::Widgets.button(WidgetUI::Label.new("Next", widget_family))
     driver = WidgetUI::TestDriver.new(root, 140_f32, 120_f32)
     driver.key(:tab)
     driver.router.text_command(:select_all)
     driver.type("30").should be_true
     driver.key(:enter)
-    value.get.should eq(10_f32)
+    input[WidgetUI::Amount].value.should eq(10_f32)
     driver.frame.accessibility.find(&.role.spin_button?).not_nil!.value.should eq("10.0")
   ensure
     driver.try &.close
@@ -68,20 +68,20 @@ end
 
 it "filters and runs a palette command by semantic selector" do
   root = WidgetUI::Widgets.panel
-  open = WidgetSignals::State(Bool).new(true)
   family = widget_family
   called = [] of Symbol
   commands = [
     WidgetUI::MenuAction.new(WidgetUI::Label.new("Open Project", family), -> { called << :open; nil }),
     WidgetUI::MenuAction.new(WidgetUI::Label.new("Save Project", family), -> { called << :save; nil }),
   ]
-  WidgetUI::Widgets.command_palette(root, open, commands, family, width: 220_f32, height: 150_f32)
+  palette = WidgetUI::Widgets.command_palette(root, commands, family, width: 220_f32, height: 150_f32)
+  palette << WidgetUI::Shown.new(true)
   driver = WidgetUI::TestDriver.new(root, 240_f32, 180_f32)
   driver.type("save").should be_true
   driver.frame.find(role: :menu_item).size.should eq(1)
   driver.click(role: :menu_item, label: "Save Project")
   called.should eq([:save])
-  open.get.should be_false
+  palette[WidgetUI::Shown].shown?.should be_false
 ensure
   driver.try &.close
 end
@@ -102,8 +102,7 @@ end
 it "publishes a progress widget's value and invokes breadcrumb events" do
   root = WidgetUI::Widgets.panel
   family = widget_family
-  completed = WidgetSignals::State(Float32).new(0.5_f32)
-  root << WidgetUI::Widgets.progress(completed, label: "Import")
+  root << WidgetUI::Widgets.progress(0.5_f32, label: "Import")
   called = false
   trail = WidgetUI::Widgets.breadcrumb([
     WidgetUI::MenuAction.new(WidgetUI::Label.new("Library", family), -> { called = true; nil }),

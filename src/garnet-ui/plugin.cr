@@ -89,7 +89,7 @@ module Garnet::UI
       world.resource(Scene::Screen) { Scene::Screen.new }
       world.resource(Scene::RenderQueue) { Scene::RenderQueue.new }
       # Let `Scene::Components::ViewportAnchor` follow nodes carrying `Bounds`.
-      Scene.screen_rects(world).register(Bounds) { |bounds| bounds.rect.get.try { |rect| {rect.x, rect.y, rect.width, rect.height} } }
+      Scene.screen_rects(world).register(Bounds) { |bounds| bounds.rect.try { |rect| {rect.x, rect.y, rect.width, rect.height} } }
       @interceptors << devices.intercept { |event| claim(event, devices) }
       @interceptors << devices.intercept_gamepads { |_, pad| @router.route_gamepad(pad, directions: !@navigation.none?) }
       world.schedule.add(:prepare_render, name: "ui.layout") do |w, seconds|

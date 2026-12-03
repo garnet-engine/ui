@@ -9,17 +9,31 @@ module Garnet::UI
     end
   end
 
+  # A tree row with children; the children container's `Shown` says
+  # whether the branch is open.
   struct TreeBranch < Garnet::Component
-    getter open : Signals::State(Bool)
+    getter children : Entity
 
-    def initialize(@open)
+    def initialize(@children : Entity)
+    end
+
+    def open? : Bool
+      @children[Shown]?.try(&.value) || false
+    end
+
+    # Opens or closes the branch.
+    def open(value : Bool) : Nil
+      @children << Shown.new(value)
     end
   end
 
   module Widgets
-    def self.command_palette(root : Entity, shown : Signals::State(Bool), actions : Indexable(MenuAction),
+    # A dialog that filters *actions* by the words typed in its search
+    # field. Open it by writing `Shown.new(true)` to the returned dialog;
+    # running an action closes it.
+    def self.command_palette(root : Entity, actions : Indexable(MenuAction),
                              family : Text::FontFamily, *, width = 400_f32, height = 310_f32) : Entity
-      node = dialog(root, shown, width, height, label: "Command palette")
+      node = dialog(root, width, height, label: "Command palette")
       field = TextField.new("", family)
       search = text_field(field)
       search << Semantics.new(:text_field, "Search commands")
@@ -32,20 +46,22 @@ module Garnet::UI
         item << Semantics.new(:menu_item)
         item[Interactive].state.on(:click) do |event|
           event.defer do
-            shown.set(false)
+            node << Shown.new(false)
             action.run.call
           end
         end
         results << item
         {item, action.label.text.downcase}
       end
-      scope = node[Retained].scope
-      scope.bind(field.buffer.changes) do |text|
+      buffer = field.buffer
+      UI.bind(results, Bind.apply(-> { buffer.text }, -> { buffer.revision }) do |list, text|
         tokens = text.downcase.split
         items.each { |(item, title)| item << item[Style].with_display(tokens.all? { |token| title.includes?(token) }) }
-        results[Scroll].position.offset = 0_f32
-      end
-      scope.bind(shown) { |visible| field.buffer.replace_all("") if visible }
+        list[Scroll].position.offset = 0_f32
+      end)
+      UI.bind(search, Bind.apply(-> { node[Shown]?.try(&.value) || false }) do |_, visible|
+        buffer.replace_all("") if visible
+      end)
       node
     end
 
@@ -57,7 +73,8 @@ module Garnet::UI
       headings = panel(Style.new(layout: Layout::Style.new(direction: :row, shrink: 0_f32)))
       table << headings
       source = rows.to_a.dup
-      ordered = Signals::State(Array(T)).new(source)
+      ordered = source
+      order_revision = 0_u64
       sort_index = nil.as(Int32?)
       ascending = true
       cell_style = Style.new(layout: Layout::Style.new(grow: 1_f32, basis: Layout::Length.points(0_f32),
@@ -79,25 +96,22 @@ module Garnet::UI
                 ascending ? sign : (0 <=> sign)
               end
             end
-            ordered.set(sorted.map(&.[0]))
+            ordered = sorted.map(&.[0])
+            order_revision &+= 1
             nil
           end
         end
         headings << header
       end
-      body = virtual_list(source.size, row_height, height - row_height) do |index|
+      body = virtual_list(source.size, row_height, height - row_height) do |slot|
         row = panel(Style.new(layout: Layout::Style.new(direction: :row)))
         row << Semantics.new(:row)
-        scope = Scope.new
-        row << Retained.new(scope)
-        record = Signals::Computed(T).new { ordered.get[index.get] }
         columns.each do |column|
           cell = panel(cell_style)
           cell << Semantics.new(:cell)
           cell << TableCell.new
-          scope.bind(record) do |value|
-            cell << Caption.new(Label.new(column.text.call(value), family, 14_f32))
-          end
+          cell << Caption.new(Label.new("", family, 14_f32))
+          cell << Bind.text { column.text.call(ordered[slot[RowIndex].value]) }
           row << cell
         end
         row
@@ -106,76 +120,77 @@ module Garnet::UI
       table
     end
 
-    def self.toggle_group(values : Indexable(T), labels : Indexable(Label), selected : Signals::State(Set(T)),
-                          *, style : Style = Style.new) : Entity forall T
-      raise ArgumentError.new("Toggle groups require matching values and labels") unless values.size == labels.size
+    # Independent toggles; each item's `Checked` starts from *selected* (indices).
+    def self.toggle_group(labels : Indexable(Label), *, selected : Enumerable(Int32) = [] of Int32,
+                          style : Style = Style.new) : Entity
       root = panel(style)
-      values.each_with_index do |value, index|
-        item = button(labels[index], control_style)
+      on = selected.to_set
+      labels.each_with_index do |label, index|
+        item = button(label, control_style)
         item << Semantics.new(:checkbox)
-        item << Selected.new(Signals::Computed(Bool).new { selected.get.includes?(value) })
+        item << Selected.new
+        item << Checked.new(on.includes?(index))
         item[Interactive].state.on(:click) do |event|
-          event.defer do
-            current = selected.get.dup
-            current.includes?(value) ? current.delete(value) : current.add(value)
-            selected.set(current)
-            nil
-          end
+          event.defer { item << Checked.new(!(item[Checked]?.try(&.value) || false)); nil }
         end
         root << item
       end
       root
     end
 
-    def self.accordion(labels : Indexable(Label), contents : Indexable(Entity), active : Signals::State(Int32?),
-                       *, style : Style = Style.new) : Entity
+    # Sections whose bodies show while their heading is the root's `Choice`
+    # (*active* initially; nil for none). Clicking an open heading closes it.
+    def self.accordion(labels : Indexable(Label), contents : Indexable(Entity), *, active : Int32? = nil,
+                       style : Style = Style.new) : Entity
       raise ArgumentError.new("Accordion requires matching section headings and bodies") unless labels.size == contents.size
       root = panel(style)
-      scope = Scope.new
-      root << Retained.new(scope)
+      root << Choice.new(active)
       labels.each_with_index do |title, index|
         heading = button(title, control_style)
-        heading << Selected.new(Signals::Computed(Bool).new { active.get == index })
+        heading << Selected.new
+        heading << Bind.compute(Checked) { root[Choice]?.try(&.value) == index }
         heading[Interactive].state.on(:click) do |event|
-          event.defer { active.set(active.get == index ? nil : index); nil }
+          event.defer { root << Choice.new(root[Choice]?.try(&.value) == index ? nil : index); nil }
         end
         content = contents[index]
-        scope.bind(active) { |current| content << content[Style].with_display(current == index) }
+        UI.bind(content, Bind.compute(Shown) { root[Choice]?.try(&.value) == index })
         root << heading
         root << content
       end
       root
     end
 
-    def self.tree(items : Enumerable(TreeItem), selected : Signals::State(Symbol?), *, style : Style = Style.new) : Entity
+    # A tree whose `SelectedId` is the selected item's id (*selected* initially).
+    def self.tree(items : Enumerable(TreeItem), *, selected : Symbol? = nil, style : Style = Style.new) : Entity
       root = panel(style)
       root << Semantics.new(:tree)
-      items.each { |item| root << tree_row(item, selected) }
+      root << SelectedId.new(selected)
+      items.each { |item| root << tree_row(item, root) }
       root
     end
 
-    private def self.tree_row(item : TreeItem, selected : Signals::State(Symbol?)) : Entity
+    private def self.tree_row(item : TreeItem, tree : Entity) : Entity
       root = panel
       button = button(item.title, control_style)
       button << Semantics.new(:tree_item)
-      button << Selected.new(Signals::Computed(Bool).new { selected.get == item.id })
+      button << Selected.new
+      button << Bind.compute(Checked) { tree[SelectedId]?.try(&.value) == item.id }
       root << button
-      opened = Signals::State(Bool).new(false)
+      children = nil.as(Entity?)
       button[Interactive].state.on(:click) do |event|
         event.defer do
-          selected.set(item.id)
-          opened.set(!opened.get) unless item.children.empty?
+          tree << SelectedId.new(item.id)
+          children.try { |branch| branch << Shown.new(!(branch[Shown]?.try(&.value) || false)) }
           nil
         end
       end
       unless item.children.empty?
-        button << TreeBranch.new(opened)
-        children = panel(Style.new(layout: Layout::Style.new(margin: 6_f32)))
-        item.children.each { |child| children << tree_row(child, selected) }
-        root << children
-        scope = Scope.new
-        root << Retained.new(scope)
-        scope.bind(opened) { |visible| children << children[Style].with_display(visible) }
+        branch = panel(Style.new(layout: Layout::Style.new(margin: 6_f32)))
+        branch << Shown.new(false)
+        item.children.each { |child| branch << tree_row(child, tree) }
+        button << TreeBranch.new(branch)
+        root << branch
+        children = branch
       end
       root
     end

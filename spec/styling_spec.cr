@@ -20,7 +20,7 @@ it "clips hit testing at rounded corners and exposes presented bounds and semant
   button[StyledUI::Interactive].state.on(:click) { |_event| clicks += 1 }
   frame = ui.layout(100_f32, 100_f32)
   frame.find(role: :button, test_id: "accept").should eq([button])
-  bounds.rect.get.not_nil!.width.should eq(40)
+  button[StyledUI::Bounds].rect.not_nil!.width.should eq(40)
   router.present(frame)
   router.move(1_f32, 1_f32)
   router.down

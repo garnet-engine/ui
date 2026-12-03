@@ -8,9 +8,9 @@ module Garnet::UI
         changes << {entity, interactive.state, entity[Style]?.try(&.enabled?) != false}
       end
       changes.each do |(entity, state, enabled)|
-        mark(entity, Hovered, state.hovered.get)
-        mark(entity, Pressed, state.pressed.get)
-        mark(entity, Focused, state.focused.get)
+        mark(entity, Hovered, state.hovered?)
+        mark(entity, Pressed, state.pressed?)
+        mark(entity, Focused, state.focused?)
         mark(entity, Disabled, !enabled)
       end
     end
@@ -26,12 +26,15 @@ module Garnet::UI
     end
   end
 
-  # Brings every `Bound` value up to date (see `ValueBinding#sync`).
+  # Syncs every `Bind` in a World (see `ValueSync`, `Apply`,
+  # `ValueBinding`), early in the frame so systems after it and layout see
+  # bound values. `Root#layout` syncs its nodes again, which costs a
+  # revision comparison when nothing changed.
   module BindingSystem
     def self.run(world : World) : Nil
-      bindings = [] of Binding
-      world.query(Bound) { |_, bound| bindings << bound.binding }
-      bindings.each(&.sync)
+      bound = [] of Tuple(Entity, Bind)
+      world.query(Bind) { |entity, bind| bound << {entity, bind} }
+      bound.each { |(entity, bind)| bind.sync(entity) }
     end
   end
 
@@ -145,7 +148,7 @@ module Garnet::UI
 
   # Installs the UI's systems in a world, in `PrepareRender` before
   # `ui.layout`: `ui.states` (interaction to state components),
-  # `ui.bindings` (`Bound` values), `ui.attention` (`Changed` and `Badged`
+  # `ui.bindings` (every `Bind`), `ui.attention` (`Changed` and `Badged`
   # from *root*'s last layout) and `ui.styles` (stylesheets). `Changed`
   # expires through `Garnet::Expiry`, so the world also runs the gameplay
   # timers. `UI::Plugin` installs these; a host that lays out its own

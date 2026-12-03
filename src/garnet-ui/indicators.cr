@@ -1,20 +1,18 @@
 module Garnet::UI
+  # Draws the element's `Amount` (0..1) as a filled bar.
   private struct ProgressIndicator < Garnet::Component
-    def initialize(@value : Proc(Float32))
-    end
-
-    def fraction : Float32
-      value = @value.call
+    def fraction(entity : Entity) : Float32
+      value = entity[Amount]?.try(&.value) || 0_f32
       value.nan? ? 0_f32 : value.clamp(0_f32, 1_f32)
     end
 
-    def value : String
-      "#{(fraction * 100).round.to_i}%"
+    def value(entity : Entity) : String
+      "#{(fraction(entity) * 100).round.to_i}%"
     end
 
-    protected def draw(canvas, width, height, theme) : Nil
+    protected def draw(canvas, entity : Entity, width, height, theme) : Nil
       return unless width > 0 && height > 0
-      amount = fraction * width
+      amount = fraction(entity) * width
       if amount > 0
         path = Vector::Path.build { |pen| pen.round_rect(0_f32, 0_f32, amount, height, height / 2) }
         canvas.fill(path, theme.color(:primary))
@@ -23,10 +21,12 @@ module Garnet::UI
   end
 
   module Widgets
-    def self.progress(value : Signals::Readable(Float32), *, label : String, height = 12_f32) : Entity
+    # A progress bar showing its `Amount` (0..1, *value* initially).
+    def self.progress(value : Float32 = 0_f32, *, label : String, height = 12_f32) : Entity
       node = panel(Style.new(layout: Layout::Style.new(height: Layout::Length.points(height)), clip: true))
       node << Progress.new
-      node << ProgressIndicator.new(-> { value.get })
+      node << Amount.new(value)
+      node << ProgressIndicator.new
       node << Semantics.new(:progress_bar, label)
       node
     end

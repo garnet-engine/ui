@@ -3,7 +3,6 @@ require "garnet-ui"
 module Garnet::Examples::FieldPack
   alias U = Garnet::UI
   alias L = Garnet::Layout
-  alias S = Garnet::Signals
 
   record Item, id : Int32, name : String, category : String, note : String
 
@@ -24,11 +23,14 @@ module Garnet::Examples::FieldPack
     getter entity : Entity
     getter traveler : U::TextField
     getter search : U::TextField
-    getter pinned = S::State(Item?).new(nil)
-    getter high_contrast = S::State(Bool).new(false)
-    getter settings = S::State(Bool).new(false)
-    @selected : S::State(Item)
+    # The item in the quick slot, if any.
+    getter pinned : Item? = nil
+    @pinned_revision = 0_u64
+    @selected : Item
+    @selected_revision = 0_u64
     @items : Array(Item)
+    @dialog : Entity
+    @theme : Entity
     @row_labels = {} of Int32 => U::Label
 
     def initialize(@family : Garnet::Text::FontFamily)
@@ -37,16 +39,17 @@ module Garnet::Examples::FieldPack
         id = index + 1
         Item.new(id, "#{name} #{id.to_s.rjust(4, '0')}", category, note)
       end
-      @selected = S::State(Item).new(@items.first)
+      @selected = @items.first
       @search = U::TextField.new("", @family, 16_f32, max_bytes: 256)
       @traveler = U::TextField.new("Avery", @family, 17_f32, max_bytes: 128)
       @entity = panel(L::Style.new(padding: 22_f32, gap: 13_f32), :background)
+      @dialog, @theme = build_settings
 
       header = panel(L::Style.new(direction: :row, align: :center))
       heading = label("Field Pack", 28_f32)
       heading << U::Style.new(layout: L::Style.new(grow: 1_f32))
       header << heading
-      header << action("Settings  ·  F2", "settings") { settings.set(true) }
+      header << action("Settings  ·  F2", "settings") { show_settings }
       entity << header
 
       search_row = panel(L::Style.new(direction: :row, align: :center, gap: 10_f32))
@@ -57,15 +60,17 @@ module Garnet::Examples::FieldPack
 
       columns = panel(L::Style.new(direction: :row, gap: 15_f32, align: :stretch))
       results = panel(L::Style.new(basis: L::Length.points(0), grow: 3_f32, gap: 7_f32, padding: 12_f32), :surface)
-      U::Components.dynamic(results, @search.buffer.changes) do |_, query|
-        needle = query.strip.downcase
+      buffer = @search.buffer
+      # One child per query: a new query replaces the result column.
+      results << U::ListOf.new(-> { [buffer.text] }, key: ->(query : String) { query }, revision: -> { buffer.revision }) do |entry, _|
+        needle = entry.value.strip.downcase
         matches = needle.empty? ? @items : @items.select { |item| item.name.downcase.includes?(needle) || item.category.downcase.includes?(needle) }
         column = panel(L::Style.new(gap: 8_f32))
         column << label(matches.size == 1 ? "1 item" : "#{matches.size} items", 13_f32, :muted)
         if matches.empty?
           column << label("No matching items", 15_f32)
         else
-          list = U::Widgets.virtual_list(matches.size, 35_f32, 286_f32) { |index| item_slot(matches, index) }
+          list = U::Widgets.virtual_list(matches.size, 35_f32, 286_f32) { |slot| item_slot(matches, slot) }
           list << U::BoxStyle.new(fill: :background, radius: 5_f32)
           column << list
         end
@@ -74,61 +79,76 @@ module Garnet::Examples::FieldPack
       columns << results
 
       details = panel(L::Style.new(basis: L::Length.points(0), grow: 2_f32, gap: 10_f32, padding: 15_f32), :surface)
-      U::Components.dynamic(details, @selected) do |_, item|
-        content = panel(L::Style.new(gap: 8_f32))
-        content << label(item.category, 14_f32, :muted)
-        content << label(item.name, 23_f32)
-        content << label(item.note, 16_f32)
-        content
-      end
-      details << action("Pin to quick slot", "pin") { pinned.set(@selected.get) }
-      U::Components.dynamic(details, pinned) do |_, item|
-        label(item ? "Quick slot · #{item.name}" : "Quick slot is empty", 14_f32, :muted)
+      selection = -> { @selected_revision }
+      content = panel(L::Style.new(gap: 8_f32))
+      content << label(14_f32, :muted, selection) { @selected.category }
+      content << label(23_f32, :foreground, selection) { @selected.name }
+      content << label(16_f32, :foreground, selection) { @selected.note }
+      details << content
+      details << action("Pin to quick slot", "pin") { pin(@selected) }
+      details << label(14_f32, :muted, -> { @pinned_revision }) do
+        @pinned.try { |item| "Quick slot · #{item.name}" } || "Quick slot is empty"
       end
       columns << details
       entity << columns
 
-      U::Components.dynamic(entity, traveler.buffer.changes) do |_, name|
-        label("Traveler · #{name.empty? ? "Unnamed" : name}", 15_f32, :muted)
+      names = traveler.buffer
+      entity << label(15_f32, :muted, -> { names.revision }) do
+        "Traveler · #{names.text.empty? ? "Unnamed" : names.text}"
       end
-      build_settings
+    end
+
+    # Whether the settings dialog is open.
+    def settings? : Bool
+      @dialog[U::Shown].shown?
+    end
+
+    # Whether the high-contrast switch is on.
+    def high_contrast? : Bool
+      @theme[U::Checked].checked?
     end
 
     def show_settings : Nil
-      settings.set(true)
+      @dialog << U::Shown.new(true)
     end
 
-    private def build_settings : Nil
-      dialog = U::Widgets.dialog(entity, settings, 420_f32, 268_f32, label: "Settings")
+    private def pin(item : Item) : Nil
+      @pinned = item
+      @pinned_revision &+= 1
+    end
+
+    private def select_item(item : Item) : Nil
+      return if item == @selected
+      @selected = item
+      @selected_revision &+= 1
+    end
+
+    private def build_settings : Tuple(Entity, Entity)
+      dialog = U::Widgets.dialog(entity, 420_f32, 268_f32, label: "Settings")
       content = panel(L::Style.new(padding: 18_f32, gap: 9_f32))
       content << label("Settings", 25_f32)
       content << label("Traveler name", 14_f32, :muted)
       content << field(traveler, "Traveler name", "traveler")
-      theme = U::Widgets.switch(high_contrast, U::Label.new("High contrast", @family, 16_f32))
+      theme = U::Widgets.switch(U::Label.new("High contrast", @family, 16_f32))
       theme << U::Foreground.new(:foreground)
       theme << U::Semantics.new(:switch, "High contrast", test_id: "theme")
       content << theme
-      content << action("Done", "done") { settings.set(false) }
+      content << action("Done", "done") { dialog << U::Shown.new(false) }
       dialog << content
+      {dialog, theme}
     end
 
-    private def item_slot(items : Array(Item), index : S::Readable(Int32)) : Entity
-      slot = panel(L::Style.new)
-      U::Components.mount(slot) do |scope|
-        button = action("", "", height: 34_f32) { @selected.set(items[index.get]) }
-        update = -> do
-          item = items[index.get]
-          selected = @selected.get.id == item.id
-          button << U::Caption.new(row_label(item))
-          button << U::Semantics.new(:button, item.name, test_id: "item-#{item.id}")
-          button << U::BoxStyle.new(fill: selected ? :accent : :background, radius: 4_f32)
-          nil
-        end
-        scope.bind(index) { update.call }
-        scope.bind(@selected) { update.call }
-        button
+    # One reused row of the virtual list: it shows the item at the slot's
+    # `RowIndex`, highlighted while selected.
+    private def item_slot(items : Array(Item), slot : Entity) : Entity
+      button = action("", "", height: 34_f32) { select_item(items[slot[U::RowIndex].value]) }
+      button << U::Bind.apply(-> { {slot[U::RowIndex].value, @selected.id} }) do |node, (index, selected)|
+        item = items[index]
+        node << U::Caption.new(row_label(item))
+        node << U::Semantics.new(:button, item.name, test_id: "item-#{item.id}")
+        node << U::BoxStyle.new(fill: selected == item.id ? :accent : :background, radius: 4_f32)
       end
-      slot
+      button
     end
 
     # Keep shaped text attached to the item when a different row slot displays it.
@@ -164,6 +184,12 @@ module Garnet::Examples::FieldPack
 
     private def label(text, size, color = :foreground) : Entity
       node = U::Widgets.label(U::Label.new(text, @family, size))
+      node << U::Foreground.new(color)
+      node
+    end
+
+    private def label(size, color, revision : Proc(UInt64), &text : -> String) : Entity
+      node = U::Widgets.label(@family, size, revision: revision, &text)
       node << U::Foreground.new(color)
       node
     end

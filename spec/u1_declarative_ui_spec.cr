@@ -43,7 +43,7 @@ describe "Phase 2 U1 Declarative UI, Rich Text, Incremental Layout & WorldUI3D" 
     end
   end
 
-  it "instantiates .theme.json and .ui.json with signals, rich text, localization, and action links" do
+  it "instantiates .theme.json and .ui.json with value bindings, rich text, localization, and action links" do
     theme_json = <<-JSON
       {
         "schema": "garnet-theme-v1",
@@ -104,14 +104,14 @@ describe "Phase 2 U1 Declarative UI, Rich Text, Incremental Layout & WorldUI3D" 
       }
       JSON
     doc = Garnet::UI::Declarative::Document.from_json(ui_json)
-    score = Garnet::Signals::State(String).new("Score: 0")
+    score = "Score: 0"
     messages = Garnet::Localization::Messages.new("en", {"en" => {"hud.title" => "Garnet HUD"}})
     fired = [] of String
 
     ctx = Garnet::UI::Declarative::MountContext.new(
       fonts: u1_font_family,
       theme: theme,
-      signals: {"score" => score.as(Garnet::Signals::Readable(String))},
+      values: {"score" => Garnet::UI::ComputedTarget(String).new { score }.as(Garnet::UI::Target(String))},
       messages: messages,
       locale: "en",
       on_action: ->(action : String) { fired << action; nil }
@@ -123,8 +123,8 @@ describe "Phase 2 U1 Declarative UI, Rich Text, Incremental Layout & WorldUI3D" 
       driver.frame.accessibility.any? { |node| node.test_id == "hud-score" && node.label == "Score: 0" }.should be_true
       driver.frame.accessibility.any? { |node| node.test_id == "hud-quest" && node.label == "Quest: Visit Map" }.should be_true
 
-      # Update reactive signal -> label updates automatically
-      score.set("Score: 42")
+      # The bound value changes -> the label follows on the next layout
+      score = "Score: 42"
       driver.refresh
       driver.frame.accessibility.any? { |node| node.test_id == "hud-score" && node.label == "Score: 42" }.should be_true
 

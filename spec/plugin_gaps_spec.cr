@@ -20,8 +20,7 @@ private def modal_world(navigation : U::Plugin::Navigation = U::Plugin::Navigati
   input.map.button(:answer, [I::Key::Num1.control, I::Key::E.control])
   root = U::Widgets.panel(U::Style.new(layout: L::Style.new(padding: 10)))
   root << U::Widgets.button(style: button_style)
-  shown = Garnet::Signals::State(Bool).new(true)
-  dialog = U::Widgets.dialog(root, shown, 200_f32, 120_f32, label: "Question", dismiss_outside: false)
+  dialog = U::Widgets.dialog(root, 200_f32, 120_f32, label: "Question", open: true, dismiss_outside: false)
   inside = U::Widgets.button(style: button_style)
   dialog << inside
   world.add_resource(Garnet::Scene::Screen.new(400, 300, 1))
