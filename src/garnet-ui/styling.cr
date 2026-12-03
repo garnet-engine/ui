@@ -3,10 +3,29 @@ module Garnet::UI
   alias Paint = Garnet::Color | Symbol | Graphics::Gradient
 
   class Theme
-    @colors : Hash(Symbol, Garnet::Color)
+    DEFAULT_SPACING = {
+      :xs => 4_f32, :sm => 8_f32, :md => 12_f32, :lg => 16_f32, :xl => 24_f32,
+    }
+    DEFAULT_RADII = {
+      :none => 0_f32, :sm => 4_f32, :md => 8_f32, :lg => 12_f32, :pill => 999_f32,
+    }
+    DEFAULT_TYPOGRAPHY = {
+      :xs => 12_f32, :sm => 14_f32, :md => 16_f32, :lg => 20_f32, :xl => 28_f32,
+    }
 
-    def initialize(colors : Hash(Symbol, Garnet::Color) = {} of Symbol => Garnet::Color)
+    @colors : Hash(Symbol, Garnet::Color)
+    @spacing : Hash(Symbol, Float32)
+    @radii : Hash(Symbol, Float32)
+    @typography : Hash(Symbol, Float32)
+
+    def initialize(colors : Hash(Symbol, Garnet::Color) = {} of Symbol => Garnet::Color,
+                   spacing : Hash(Symbol, Float32) = DEFAULT_SPACING,
+                   radii : Hash(Symbol, Float32) = DEFAULT_RADII,
+                   typography : Hash(Symbol, Float32) = DEFAULT_TYPOGRAPHY)
       @colors = colors.dup
+      @spacing = spacing.dup
+      @radii = radii.dup
+      @typography = typography.dup
     end
 
     def self.dark : Theme
@@ -35,12 +54,56 @@ module Garnet::UI
       Garnet::Color.new(channel.call(16), channel.call(8), channel.call(0), 1_f32)
     end
 
+    def colors : Hash(Symbol, Garnet::Color)
+      @colors.dup
+    end
+
+    def spacing_tokens : Hash(Symbol, Float32)
+      @spacing.dup
+    end
+
+    def radius_tokens : Hash(Symbol, Float32)
+      @radii.dup
+    end
+
+    def typography_tokens : Hash(Symbol, Float32)
+      @typography.dup
+    end
+
     def with_colors(overrides : Hash(Symbol, Garnet::Color)) : Theme
-      Theme.new(@colors.merge(overrides))
+      Theme.new(@colors.merge(overrides), @spacing, @radii, @typography)
+    end
+
+    def with_tokens(*, colors : Hash(Symbol, Garnet::Color)? = nil,
+                    spacing : Hash(Symbol, Float32)? = nil,
+                    radii : Hash(Symbol, Float32)? = nil,
+                    typography : Hash(Symbol, Float32)? = nil) : Theme
+      Theme.new(
+        colors ? @colors.merge(colors) : @colors,
+        spacing ? @spacing.merge(spacing) : @spacing,
+        radii ? @radii.merge(radii) : @radii,
+        typography ? @typography.merge(typography) : @typography
+      )
     end
 
     def color(token : Symbol) : Garnet::Color
       @colors[token]? || raise ArgumentError.new("Unknown UI theme color #{token}")
+    end
+
+    def color?(token : Symbol) : Garnet::Color?
+      @colors[token]?
+    end
+
+    def spacing(token : Symbol) : Float32
+      @spacing[token]? || raise ArgumentError.new("Unknown UI theme spacing #{token}")
+    end
+
+    def radius(token : Symbol) : Float32
+      @radii[token]? || raise ArgumentError.new("Unknown UI theme radius #{token}")
+    end
+
+    def font_size(token : Symbol) : Float32
+      @typography[token]? || raise ArgumentError.new("Unknown UI theme typography #{token}")
     end
 
     def resolve(paint : Paint) : Garnet::Color | Graphics::Gradient
