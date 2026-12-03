@@ -109,13 +109,13 @@ module Garnet::UI
     private def claim(event : Input::Event, devices : Input::Devices) : Bool
       case event
       in Input::MouseMoveEvent
-        @router.move(event.x, event.y)
+        @router.move(event.x, event.y, event.pointer)
         false
       in Input::MouseButtonEvent
         over = over_ui?(event.x, event.y)
         case event.button
         when .left?
-          @router.move(event.x, event.y)
+          @router.move(event.x, event.y, event.pointer)
           if event.transition.press?
             @router.down
             over
@@ -143,9 +143,9 @@ module Garnet::UI
         true
       in Input::TouchEvent
         if event.phase.begin?
-          over_ui?(event.x, event.y) && @router.touch(event.id, :begin, event.x, event.y)
+          over_ui?(event.x, event.y) && @router.touch(event.id, :begin, event.x, event.y, event.pointer)
         else
-          @router.touch(event.id, TouchPhase.new(event.phase.value), event.x, event.y)
+          @router.touch(event.id, TouchPhase.new(event.phase.value), event.x, event.y, event.pointer)
         end
       in Input::FocusEvent
         @router.blur unless event.focused

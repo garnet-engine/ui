@@ -233,7 +233,13 @@ and committed-character callbacks into the same router.
 
 An adapter can call `router.touch(id, phase, x, y)` in logical coordinates.
 The router tracks one primary touch and reports its ID on pointer events.
-Cancel releases capture and prevents a click. Directional focus uses the
+Cancel releases capture and prevents a click. Pass a
+`Garnet::Input::PointerInfo` to `touch`, `move`, `down` or `up` for a
+stylus; `UI::Plugin` forwards the one each input event carries. Every
+pointer event then exposes `pointer` with `pressure` (0 to 1; a mouse
+reads 1 while pressed), pen `tilt_x`/`tilt_y` in degrees, `pointer_type`
+(mouse, pen, touch or eraser) and `in_range?`, so a canvas widget reads pen
+pressure from its `PointerMove` listener. Directional focus uses the
 presented layout through `router.navigate(direction)`. `frame.accessibility`
 publishes the clipped bounds, roles, labels, values, and focus state for host
 accessibility adapters.

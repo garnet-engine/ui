@@ -1,3 +1,5 @@
+require "garnet-input"
+
 module Garnet::UI
   enum EventKind
     HoverEnter
@@ -57,9 +59,16 @@ module Garnet::UI
   # ```
   # button[UI::Interactive].state.on(:click) { |event| event.world.emit(Restart.new) }
   # ```
+  #
+  # Pointer events carry the device in `#pointer` (`Garnet::Input::PointerInfo`):
+  # its type (mouse, pen, touch or eraser), `#pressure` from 0 to 1, pen
+  # `#tilt_x`/`#tilt_y` in degrees and `#in_range?`, so a brush widget can
+  # read pen pressure from the same `PointerMove` events it already handles.
   class Event
     getter kind : EventKind, target : Entity, x : Float32, y : Float32
     getter pointer_id : UInt64?
+    # The pointing device behind this event, as of the latest pointer input.
+    getter pointer : Garnet::Input::PointerInfo
     getter local_position : Tuple(Float32, Float32)?
     getter target_width : Float32
     property current_target : Entity
@@ -70,8 +79,34 @@ module Garnet::UI
     @active = true
 
     def initialize(@kind, @target, @x, @y, @deferred : Array(Proc(Nil)), @pointer_id = nil,
-                   @local_position = nil, @target_width = 0_f32, @world : World? = nil)
+                   @local_position = nil, @target_width = 0_f32, @world : World? = nil,
+                   @pointer : Garnet::Input::PointerInfo = Garnet::Input::PointerInfo::MOUSE)
       @current_target = target
+    end
+
+    # Pressure from 0 to 1 (a mouse reads 1 while its button is held).
+    def pressure : Float32
+      @pointer.pressure
+    end
+
+    # Pen tilt in degrees (see `Garnet::Input::PointerInfo`).
+    def tilt_x : Float32
+      @pointer.tilt_x
+    end
+
+    # :ditto:
+    def tilt_y : Float32
+      @pointer.tilt_y
+    end
+
+    # The kind of pointing device.
+    def pointer_type : Garnet::Input::PointerType
+      @pointer.type
+    end
+
+    # Reports whether a pen is near the surface (always true otherwise).
+    def in_range? : Bool
+      @pointer.in_range
     end
 
     # The world the UI runs in: the router's (`UI::Plugin` sets it) or else
@@ -223,6 +258,7 @@ module Garnet::UI
     @x = 0_f32
     @y = 0_f32
     @pointer_known = false
+    @pointer = Garnet::Input::PointerInfo::MOUSE
     @touch_id : UInt64?
     @closed = false
     @dispatching = false
@@ -319,9 +355,15 @@ module Garnet::UI
       end
     end
 
-    # Updates the pointer position and dispatches movement and hover transitions.
-    def move(x : Float32, y : Float32)
+    # The pointing device of the latest pointer input (see `Event#pointer`).
+    getter pointer : Garnet::Input::PointerInfo
+
+    # Updates the pointer position and dispatches movement and hover
+    # transitions. *pointer* carries pen pressure and tilt; events keep the
+    # last one given.
+    def move(x : Float32, y : Float32, pointer : Garnet::Input::PointerInfo? = nil)
       raise ArgumentError.new("Pointer coordinates must be finite") unless x.finite? && y.finite?
+      @pointer = pointer if pointer
       process do
         @x, @y = x, y
         @pointer_known = true
@@ -337,7 +379,8 @@ module Garnet::UI
     end
 
     # Presses at the last pointer position and starts pointer capture when allowed.
-    def down
+    def down(pointer : Garnet::Input::PointerInfo? = nil)
+      @pointer = pointer if pointer
       process do
         prune
         if @pointer_known && (overlay = @frame.try(&.dismissible)) &&
@@ -396,7 +439,8 @@ module Garnet::UI
     end
 
     # Releases the press and emits a click when the same eligible target is under the pointer.
-    def up
+    def up(pointer : Garnet::Input::PointerInfo? = nil)
+      @pointer = pointer if pointer
       process do
         prune
         pressed = @pressed
@@ -415,13 +459,17 @@ module Garnet::UI
     # Routes a touch update for host pointer *id*, accepting one touch at a time.
     #
     # Returns `false` if another touch owns capture or the phase has no matching begin.
-    def touch(id : UInt64, phase : TouchPhase, x : Float32, y : Float32) : Bool
+    #
+    # *pointer* tells a finger from a stylus and carries its force and tilt;
+    # it defaults to a plain touch.
+    def touch(id : UInt64, phase : TouchPhase, x : Float32, y : Float32,
+              pointer : Garnet::Input::PointerInfo = Garnet::Input::PointerInfo::TOUCH) : Bool
       raise ArgumentError.new("Touch coordinates must be finite") unless x.finite? && y.finite?
       if phase.begin?
         return false if @touch_id
         @touch_id = id
         begin
-          move(x, y)
+          move(x, y, pointer)
           down
         rescue ex
           @touch_id = nil
@@ -429,6 +477,7 @@ module Garnet::UI
         end
       else
         return false unless @touch_id == id
+        @pointer = pointer
         if phase.move?
           move(x, y)
         else
@@ -842,7 +891,7 @@ module Garnet::UI
     end
 
     private def emit(kind : EventKind, region : Region, bubble = true, pointer_id : UInt64? = @touch_id, pointer_position = true) : Event
-      event = Event.new(kind, region.entity, @x, @y, @deferred, pointer_id, pointer_position ? region.local(@x, @y) : nil, region.width, @world)
+      event = Event.new(kind, region.entity, @x, @y, @deferred, pointer_id, pointer_position ? region.local(@x, @y) : nil, region.width, @world, @pointer)
       begin
         # Snapshot all listeners before invoking any; additions wait for next event.
         listeners = region.path.map { |entity| {entity, entity[Interactive]?.try(&.state.listeners) || [] of Subscription} }
