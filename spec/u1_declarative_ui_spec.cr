@@ -44,61 +44,65 @@ describe "Phase 2 U1 Declarative UI, Rich Text, Incremental Layout & WorldUI3D" 
   end
 
   it "instantiates .theme.json and .ui.json with signals, rich text, localization, and action links" do
-    theme_json = %({
-      "schema": "garnet-theme-v1",
-      "version": 1,
-      "base": "dark",
-      "colors": { "primary": "#ff6600", "surface": "#1c2230" },
-      "spacing": { "md": 16 },
-      "radii": { "md": 10 },
-      "typography": { "lg": 22 }
-    })
+    theme_json = <<-JSON
+      {
+        "schema": "garnet-theme-v1",
+        "version": 1,
+        "base": "dark",
+        "colors": { "primary": "#ff6600", "surface": "#1c2230" },
+        "spacing": { "md": 16 },
+        "radii": { "md": 10 },
+        "typography": { "lg": 22 }
+      }
+      JSON
     theme_asset = Garnet::UI::ThemeAsset.from_json(theme_json)
     theme = theme_asset.to_theme
     theme.spacing(:md).should eq(16_f32)
     theme.radius(:md).should eq(10_f32)
     theme.font_size(:lg).should eq(22_f32)
 
-    ui_json = %({
-      "schema": "garnet-ui-v1",
-      "version": 1,
-      "root": {
-        "id": "hud",
-        "type": "column",
-        "style": { "padding": "md", "gap": "md", "background": "surface" },
-        "children": [
-          {
-            "id": "title",
-            "type": "label",
-            "test_id": "hud-title",
-            "locale_key": "hud.title",
-            "style": { "font_size": "lg", "foreground": "foreground" }
-          },
-          {
-            "id": "score",
-            "type": "label",
-            "test_id": "hud-score",
-            "bind": "score",
-            "style": { "font_size": 16 }
-          },
-          {
-            "id": "quest",
-            "type": "rich_text",
-            "test_id": "hud-quest",
-            "markup": "<b>Quest:</b> Visit <link=open:map>Map</link>",
-            "style": { "font_size": 16, "height": 32 }
-          },
-          {
-            "id": "start_btn",
-            "type": "button",
-            "test_id": "start-btn",
-            "text": "Play",
-            "action": "game.start",
-            "style": { "height": 40, "background": "primary", "radius": "md" }
-          }
-        ]
+    ui_json = <<-JSON
+      {
+        "schema": "garnet-ui-v1",
+        "version": 1,
+        "root": {
+          "id": "hud",
+          "type": "column",
+          "style": { "padding": "md", "gap": "md", "background": "surface" },
+          "children": [
+            {
+              "id": "title",
+              "type": "label",
+              "test_id": "hud-title",
+              "locale_key": "hud.title",
+              "style": { "font_size": "lg", "foreground": "foreground" }
+            },
+            {
+              "id": "score",
+              "type": "label",
+              "test_id": "hud-score",
+              "bind": "score",
+              "style": { "font_size": 16 }
+            },
+            {
+              "id": "quest",
+              "type": "rich_text",
+              "test_id": "hud-quest",
+              "markup": "<b>Quest:</b> Visit <link=open:map>Map</link>",
+              "style": { "font_size": 16, "height": 32 }
+            },
+            {
+              "id": "start_btn",
+              "type": "button",
+              "test_id": "start-btn",
+              "text": "Play",
+              "action": "game.start",
+              "style": { "height": 40, "background": "primary", "radius": "md" }
+            }
+          ]
+        }
       }
-    })
+      JSON
     doc = Garnet::UI::Declarative::Document.from_json(ui_json)
     score = Garnet::Signals::State(String).new("Score: 0")
     messages = Garnet::Localization::Messages.new("en", {"en" => {"hud.title" => "Garnet HUD"}})

@@ -259,7 +259,7 @@ module Garnet::UI
       def to_box_style(theme : Theme) : BoxStyle?
         rad = @radius || @radius_token.try { |tok| resolve_radius(tok, theme) } || 0_f32
         border_w = @border || 0_f32
-        return nil if rad == 0_f32 && border_w == 0_f32 && @border_color.nil?
+        return if rad == 0_f32 && border_w == 0_f32 && @border_color.nil?
         bg = @background.try { |spec| resolve_color(spec, theme) }
         bc = @border_color.try { |spec| resolve_color(spec, theme) } || theme.color?(:border)
         bdr = (border_w > 0 && bc) ? Border.new(border_w, bc) : nil

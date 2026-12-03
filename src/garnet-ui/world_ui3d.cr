@@ -63,23 +63,23 @@ module Garnet::UI
     # front normal `+Z`) and maps hits to UI layout coordinates `(local_x, local_y)`.
     def raycast(origin : Garnet::Math::Vec3, direction : Garnet::Math::Vec3) : WorldUIHit?
       dir_len = direction.length
-      return nil unless dir_len > 1e-6_f32
+      return unless dir_len > 1e-6_f32
       dir = direction * (1_f32 / dir_len)
 
       inv_rot = @rotation.conjugate
       local_origin = inv_rot.rotate(origin - @position)
       local_dir = inv_rot.rotate(dir)
-      return nil if local_dir.z.abs < 1e-6_f32
-      return nil if !@double_sided && local_dir.z > 0_f32
+      return if local_dir.z.abs < 1e-6_f32
+      return if !@double_sided && local_dir.z > 0_f32
 
       t = -local_origin.z / local_dir.z
-      return nil if t < 0_f32
+      return if t < 0_f32
 
       hit_x = local_origin.x + local_dir.x * t
       hit_y = local_origin.y + local_dir.y * t
       half_w = @world_width * 0.5_f32
       half_h = @world_height * 0.5_f32
-      return nil unless hit_x >= -half_w && hit_x <= half_w && hit_y >= -half_h && hit_y <= half_h
+      return unless hit_x >= -half_w && hit_x <= half_w && hit_y >= -half_h && hit_y <= half_h
 
       u = (hit_x + half_w) / @world_width
       v = (half_h - hit_y) / @world_height
@@ -91,14 +91,14 @@ module Garnet::UI
 
     # Moves the UI pointer using a 3D world ray. Returns the hit if inside the quad.
     def pointer_move(origin : Garnet::Math::Vec3, direction : Garnet::Math::Vec3) : WorldUIHit?
-      hit = raycast(origin, direction) || return nil
+      hit = raycast(origin, direction) || return
       @router.move(hit.local_x, hit.local_y)
       hit
     end
 
     # Performs a pointer click at the 3D ray intersection point.
     def pointer_click(origin : Garnet::Math::Vec3, direction : Garnet::Math::Vec3) : WorldUIHit?
-      hit = raycast(origin, direction) || return nil
+      hit = raycast(origin, direction) || return
       @router.move(hit.local_x, hit.local_y)
       @router.down
       @router.up
