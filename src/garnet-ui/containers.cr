@@ -33,6 +33,68 @@ module Garnet::UI
     end
   end
 
+  # :nodoc:
+  # The slots of a `Widgets.virtual_list` whose row count comes from a
+  # source and whose height follows its container: before each layout it
+  # reads the count, resizes the scrolled extent, adds slots when the
+  # list grew taller, and points each slot at the row it now shows.
+  struct LiveRows < Garnet::Component
+    # :nodoc:
+    class State
+      getter slots = [] of Entity
+      property count = -1
+    end
+
+    @state = State.new
+
+    def initialize(@extent : Entity, @count : Proc(Int32), @row_height : Float32, @initial : Int32,
+                   @build : Proc(Entity, Entity))
+    end
+
+    # The slot rows, in order; each shows the row in its `RowIndex`.
+    def slots : Array(Entity)
+      @state.slots
+    end
+
+    protected def update(list : Entity, position : ScrollPosition) : Nil
+      count = {@count.call, 0}.max
+      extent = count * @row_height
+      if count != @state.count
+        @state.count = count
+        @extent << @extent[Style].with_layout(@extent[Style].layout.with_height(Layout::Length.points(extent)))
+      end
+      height = list[Box]?.try(&.rect.height) || 0_f32
+      wanted = height > 0 ? (height / @row_height).ceil.to_i32 + 1 : @initial
+      while @state.slots.size < wanted
+        list << slot(list, @state.slots.size)
+      end
+      offset = position.offset.clamp(0_f32, {extent - height, 0_f32}.max)
+      first = (offset / @row_height).floor.to_i32
+      @state.slots.each_with_index do |row, index|
+        value = first + index
+        style = row[Style]
+        if value < count
+          if value != row[RowIndex].value || !style.layout.display?
+            row << style.with_layout(style.layout.with_position(y: value * @row_height).with_display(true))
+            row << RowIndex.new(value)
+          end
+        elsif style.layout.display?
+          row << style.with_display(false)
+        end
+      end
+    end
+
+    private def slot(list : Entity, index : Int32) : Entity
+      row = Widgets.panel(Style.new(layout: Layout::Style.new(width: Layout::Length.percent(100_f32),
+        height: Layout::Length.points(@row_height), absolute: true, y: index * @row_height, shrink: 0_f32,
+        display: false), clip: true))
+      row << RowIndex.new(-1)
+      row << @build.call(row)
+      @state.slots << row
+      row
+    end
+  end
+
   struct SplitDivider < Garnet::Component
     getter? vertical : Bool
 
@@ -104,6 +166,37 @@ module Garnet::UI
       end
       visible_count = {(height / row_height).ceil.to_f64 + 1, count.to_f64}.min.to_i32
       build_virtual_list(count, row_height, height, visible_count, nil, build)
+    end
+
+    # A virtual list whose row count is *count*'s result, read before every
+    # layout, and whose height is whatever *layout* gives it (by default it
+    # fills its container). It keeps one slot per visible row, adding
+    # slots when it grows taller, and like the fixed-count list writes
+    # each slot's `RowIndex` as it scrolls or the count changes. Bind slot
+    # content to the index and to the revision of the data it shows:
+    #
+    # ```
+    # UI::Widgets.virtual_list(-> { rows.size }, 24_f32) do |slot|
+    #   row = UI::Widgets.label(UI::Label.new("", family))
+    #   row << UI::Bind.text(-> { (slot[UI::RowIndex].value.to_u64 << 32) ^ rows_revision }) do
+    #     rows[slot[UI::RowIndex].value]?.try(&.name) || ""
+    #   end
+    #   row
+    # end
+    # ```
+    #
+    # Until its first layout it builds *initial* slots.
+    def self.virtual_list(count : Proc(Int32), row_height : Float32, *,
+                          layout : Layout::Style = Layout::Style.new(grow: 1_f32, min_height: 0_f32,
+                            basis: Layout::Length.points(0_f32)),
+                          initial : Int32 = 16, &build : Entity -> Entity) : Entity
+      raise ArgumentError.new("Virtual list rows need a positive finite height") unless row_height.finite? && row_height > 0
+      raise ArgumentError.new("A virtual list starts with at least one slot") unless initial > 0
+      root = scroll_view(layout)
+      extent = panel(Style.new(layout: Layout::Style.new(height: Layout::Length.points(0_f32), shrink: 0_f32)))
+      root << extent
+      root << LiveRows.new(extent, count, row_height, initial, build)
+      root
     end
 
     # Precomputed row heights index the existing slots by their prefix offsets.

@@ -46,6 +46,53 @@ describe "UI containers" do
     driver.try &.close
   end
 
+  it "follows a changing row count and fills its container with slots" do
+    root = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(grow: 1_f32)))
+    rows = (0...10).to_a
+    list = ContainerUI::Widgets.virtual_list(-> { rows.size }, 20_f32, initial: 2) do |_slot|
+      ContainerUI::Widgets.panel
+    end
+    root << list
+    driver = ContainerUI::TestDriver.new(root, 120_f32, 100_f32)
+    driver.refresh
+    slots = list[ContainerUI::LiveRows].slots
+    # 100 high at 20 a row: five rows and one partly scrolled in.
+    slots.size.should eq(6)
+    slots.map(&.[ContainerUI::RowIndex].value).should eq([0, 1, 2, 3, 4, 5])
+    driver.router.wheel(20_f32, 20_f32, 70_f32).should eq(70_f32)
+    driver.refresh
+    slots.map(&.[ContainerUI::RowIndex].value).should eq([3, 4, 5, 6, 7, 8])
+    rows = (0...4).to_a
+    driver.refresh
+    driver.refresh
+    shown = slots.select(&.[ContainerUI::Style].layout.display?)
+    shown.map(&.[ContainerUI::RowIndex].value).should eq([0, 1, 2, 3])
+    list[ContainerUI::LiveRows].slots.size.should eq(6)
+  ensure
+    driver.try &.close
+  end
+
+  it "builds virtual list slots with the spawn builder" do
+    face = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))
+    family = Garnet::Text::FontFamily.new([face.as(Garnet::Text::Font)])
+    names = %w[ash birch cedar]
+    root = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(grow: 1_f32)))
+    list = nil.as(Garnet::Entity?)
+    ContainerUI.build(root, family) do |gui|
+      list = gui.virtual_list(-> { names.size }, 18, test_id: "trees") do |slot, inner|
+        inner.label(revision: -> { slot[ContainerUI::RowIndex].value.to_u64! }) do
+          names[slot[ContainerUI::RowIndex].value]? || ""
+        end
+      end
+    end
+    driver = ContainerUI::TestDriver.new(root, 120_f32, 60_f32)
+    frame = driver.refresh
+    frame.find(test_id: "trees").size.should eq(1)
+    %w[ash birch cedar].each { |name| frame.find(label: name).size.should eq(1) }
+  ensure
+    driver.try &.close
+  end
+
   it "resizes a split through the captured divider" do
     root = ContainerUI::Widgets.panel
     first = ContainerUI::Widgets.panel

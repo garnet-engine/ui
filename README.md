@@ -600,7 +600,11 @@ dropdown and context menus, toasts, and a searchable command palette.
 
 Use `number_input`, `select`, `toggle_group`, `accordion` and `tree` for
 common forms and navigation. `virtual_list` recycles fixed-height row
-slots and gives each slot a readable index for binding its content.
+slots and gives each slot a readable index for binding its content. Given a
+count source (`virtual_list(-> { rows.size }, 24_f32)`, or
+`gui.virtual_list` in a build), it reads the count before every layout, fills
+its container and adds slots when it grows taller, so a tree or log of any
+length keeps only its visible rows as entities.
 `data_table` uses this list and sorts from its column headers.
 `split_pane` provides pointer and keyboard resizing. `DockLayout` groups
 panels into draggable tabs, keeps content mounted across moves, and exposes

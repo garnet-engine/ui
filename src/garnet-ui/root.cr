@@ -277,6 +277,9 @@ module Garnet::UI
         if rows = entity[VirtualRows]?
           rows.update(entity[Scroll].position)
         end
+        if live = entity[LiveRows]?
+          live.update(entity, entity[Scroll].position)
+        end
         entity[BeforeLayout]?.try(&.callback.call)
         live_children = entity.children.reject(&.dead?)
         live_children.each { |child| sync_node.call(child, depth + 1) }

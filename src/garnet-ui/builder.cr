@@ -209,6 +209,20 @@ module Garnet::UI
       add(Widgets.panel, list, *components, **options)
     end
 
+    # A scrolling list of *count*'s result rows, each *row_height* high,
+    # that keeps only the visible rows' slots (see
+    # `Widgets.virtual_list(count, row_height)`). The block builds one
+    # slot's element with the builder it receives; bind it to the slot's
+    # `RowIndex`. By default the list fills its container.
+    def virtual_list(count : Proc(Int32), row_height : Number, *components, initial : Int32 = 16, **options,
+                     &template : Entity, Builder -> Nil) : Entity
+      family, size, color = @family, @text_size, @text_color
+      list = Widgets.virtual_list(count, row_height.to_f32, initial: initial) do |slot|
+        Builder.template(family, size, color) { |builder| template.call(slot, builder) }
+      end
+      add(list, *components, **options)
+    end
+
     # An element that holds the block's subtree while *condition* is true
     # and despawns it when it turns false (see `Show`). The block builds
     # one element with the builder it receives.
