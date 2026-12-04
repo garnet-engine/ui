@@ -75,26 +75,31 @@ module Garnet::UI
   end
 
   module Widgets
-    def self.portal(root : Entity, node : Entity, shown : Signals::Readable(Bool)) : Entity
+    # Floats *node* above *root*'s other children. Its `Shown` (if any)
+    # shows and hides it.
+    def self.portal(root : Entity, node : Entity) : Entity
       style = node[Style]
       node << style.with_layout(style.layout.as_absolute)
       node << Scene::Components::Z.new(-1_f32)
-      scope = node[Retained]?.try(&.scope) || Scope.new
-      node << Retained.new(scope) unless node[Retained]?
-      scope.bind(shown) { |visible| node << node[Style].with_display(visible) }
+      node << Retained.new(Scope.new) unless node[Retained]?
       root << node
       node
     end
 
-    def self.popover(root : Entity, anchor : Entity, shown : Signals::State(Bool), width : Float32, height : Float32,
+    # A popover anchored to *anchor*, closed (`Shown.new(false)`) until you
+    # write `Shown.new(true)`; dismissing it writes `Shown.new(false)`.
+    def self.popover(root : Entity, anchor : Entity, width : Float32, height : Float32,
                      *, modal = false, gap = 4_f32, side : AnchorSide = AnchorSide::Bottom, align : AnchorAlign = AnchorAlign::Start) : Entity
       node = popover(anchor, width, height, modal: modal, gap: gap, side: side, align: align)
-      node << Dismissible.new { shown.set(false); nil }
-      portal(root, node, shown)
+      node << Shown.new(false)
+      node << Dismissible.new { node << Shown.new(false); nil }
+      portal(root, node)
     end
 
-    def self.dialog(root : Entity, shown : Signals::State(Bool), width : Float32, height : Float32,
-                    *, label : String, alert = false, dismiss_outside = !alert,
+    # A centered dialog, closed until you write `Shown.new(true)` (or pass
+    # *open*); dismissing it writes `Shown.new(false)`.
+    def self.dialog(root : Entity, width : Float32, height : Float32,
+                    *, label : String, open = false, alert = false, dismiss_outside = !alert,
                     backdrop : Garnet::Color? = Garnet::Color.new(0_f32, 0_f32, 0_f32, 0.40_f32)) : Entity
       layout = Layout::Style.new(width: Layout::Length.points(width), height: Layout::Length.points(height), absolute: true)
       node = panel(Style.new(layout: layout))
@@ -102,8 +107,9 @@ module Garnet::UI
       node << Modal.new
       node << Semantics.new(alert ? Role::AlertDialog : Role::Dialog, label)
       node << Dialog.new
-      node << Dismissible.new(dismiss_outside) { shown.set(false); nil }
-      portal(root, node, shown)
+      node << Shown.new(open)
+      node << Dismissible.new(dismiss_outside) { node << Shown.new(false); nil }
+      portal(root, node)
     end
 
     def self.popover(anchor : Entity, width : Float32, height : Float32, *, modal = false, gap = 4_f32,

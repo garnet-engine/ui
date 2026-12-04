@@ -21,38 +21,38 @@ ensure
 end
 
 it "updates a checkbox through the presented router and exposes its live value" do
-  selected = Garnet::Signals::State(Bool).new(false)
   root = RetainedUI::Widgets.panel
-  checkbox = RetainedUI::Widgets.checkbox(selected)
+  checkbox = RetainedUI::Widgets.checkbox
   root << checkbox
   view = RetainedUI::Root.new(root)
   router = RetainedUI::Router.new
   router.present(view.layout(80_f32, 80_f32))
   router.tab
   router.activate
-  selected.get.should be_true
+  checkbox[RetainedUI::Checked].value.should be_true
   view.layout(80_f32, 80_f32).accessibility.find(&.role.checkbox?).not_nil!.value.should eq("On")
 ensure
   router.try &.close
   view.try &.close
 end
 
-it "mounts reactive components once and releases their subscriptions when detached" do
+it "syncs a node's bindings in layout until the node is destroyed" do
   world = Garnet::World.new
   root = RetainedUI::Widgets.panel
   world.adopt(root)
-  state = Garnet::Signals::State(Int32).new(1)
+  state = 1
   observed = [] of Int32
-  panel = RetainedUI::Components.mount(root) do |scope|
-    scope.bind(state) { |value| observed << value }
-    RetainedUI::Widgets.panel
-  end
+  panel = RetainedUI::Components.mount(root) { RetainedUI::Widgets.panel }
+  panel << RetainedUI::Bind.apply(-> { state }) { |_, value| observed << value }
   view = RetainedUI::Root.new(root)
   view.layout(80_f32, 80_f32)
-  state.set(2)
+  state = 2
+  observed.should eq([1]) # pulled, not pushed: nothing runs until the next layout
+  view.layout(80_f32, 80_f32)
   world.destroy(panel)
   view.layout(80_f32, 80_f32)
-  state.set(3)
+  state = 3
+  view.layout(80_f32, 80_f32)
   observed.should eq([1, 2])
 ensure
   view.try &.close
@@ -77,25 +77,6 @@ ensure
   view.try &.close
 end
 
-it "reuses and reorders retained rows by a stable key" do
-  world = Garnet::World.new
-  root = RetainedUI::Widgets.panel
-  world.adopt(root)
-  ids = Garnet::Signals::State(Array(String)).new(["first", "second"])
-  rows = RetainedUI::Components.for_each(root, ids, key: ->(id : String) { id }) do |_scope, _item|
-    RetainedUI::Widgets.panel
-  end
-  first, second = rows.children.to_a
-  ids.set(["second", "third", "first"])
-  rows.children[0].same?(second).should be_true
-  rows.children[2].same?(first).should be_true
-  ids.set(["second"])
-  first.dead?.should be_true
-  rows.children.size.should eq(1)
-ensure
-  RetainedUI::Root.new(root.not_nil!).close if root
-end
-
 it "scopes keyboard focus to the top modal until it is removed" do
   world = Garnet::World.new
   root = RetainedUI::Widgets.panel
@@ -111,13 +92,13 @@ it "scopes keyboard focus to the top modal until it is removed" do
   router = RetainedUI::Router.new
   router.present(view.layout(80_f32, 80_f32))
   router.tab
-  right[RetainedUI::Interactive].state.focused.get.should be_true
+  right[RetainedUI::Interactive].state.focused?.should be_true
   router.tab
-  left[RetainedUI::Interactive].state.focused.get.should be_false
+  left[RetainedUI::Interactive].state.focused?.should be_false
   world.destroy(dialog)
   router.present(view.layout(80_f32, 80_f32))
   router.tab
-  left[RetainedUI::Interactive].state.focused.get.should be_true
+  left[RetainedUI::Interactive].state.focused?.should be_true
 ensure
   router.try &.close
   view.try &.close

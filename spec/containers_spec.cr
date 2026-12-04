@@ -6,12 +6,11 @@ require "harfbuzz/testing"
 
 alias ContainerUI = Garnet::UI
 alias ContainerLayout = Garnet::Layout
-alias ContainerSignals = Garnet::Signals
 
 describe "UI containers" do
   it "recycles variable-height rows using their measured offsets" do
     root = ContainerUI::Widgets.panel
-    indices = [] of ContainerSignals::Readable(Int32)
+    indices = [] of Garnet::Entity
     list = ContainerUI::Widgets.virtual_list([10_f32, 30_f32, 20_f32, 40_f32, 50_f32], 30_f32) do |index|
       indices << index
       ContainerUI::Widgets.panel
@@ -21,7 +20,7 @@ describe "UI containers" do
     nodes = list.children.to_a
     driver.router.wheel(20_f32, 20_f32, 49_f32).should eq(49_f32)
     driver.refresh
-    indices.first.get.should eq(2)
+    indices.first[ContainerUI::RowIndex].value.should eq(2)
     list.children.to_a.should eq(nodes)
     list.children[1][ContainerUI::Style].layout.height.should eq(ContainerLayout::Length.points(20_f32))
   ensure
@@ -30,7 +29,7 @@ describe "UI containers" do
 
   it "recycles visible slots while scrolling across a large list" do
     root = ContainerUI::Widgets.panel
-    indices = [] of ContainerSignals::Readable(Int32)
+    indices = [] of Garnet::Entity
     list = ContainerUI::Widgets.virtual_list(5000, 20_f32, 50_f32) do |index|
       indices << index
       ContainerUI::Widgets.panel
@@ -41,7 +40,7 @@ describe "UI containers" do
     initial = list.children.to_a
     driver.router.wheel(20_f32, 20_f32, 2000_f32).should eq(2000_f32)
     driver.refresh
-    indices.map(&.get).should eq([100, 101, 102, 103])
+    indices.map(&.[ContainerUI::RowIndex].value).should eq([100, 101, 102, 103])
     list.children.to_a.should eq(initial)
   ensure
     driver.try &.close
@@ -51,17 +50,34 @@ describe "UI containers" do
     root = ContainerUI::Widgets.panel
     first = ContainerUI::Widgets.panel
     second = ContainerUI::Widgets.panel
-    ratio = ContainerSignals::State(Float32).new(0.5_f32)
-    split = ContainerUI::Widgets.split_pane(first, second, ratio, layout: ContainerLayout::Style.new(grow: 1_f32))
+    split = ContainerUI::Widgets.split_pane(first, second, 0.5_f32, layout: ContainerLayout::Style.new(grow: 1_f32))
     root << split
     driver = ContainerUI::TestDriver.new(root, 200_f32, 70_f32)
     driver.router.move(102_f32, 30_f32)
     driver.router.down
     driver.router.move(153_f32, 30_f32)
-    ratio.get.should be_close(0.755_f32, 0.001_f32)
+    split[ContainerUI::Amount].value.should be_close(0.755_f32, 0.001_f32)
     driver.router.up
     driver.refresh
     driver.frame.box(first).width.should eq(151_f32)
+  ensure
+    driver.try &.close
+  end
+
+  it "collapses a split side whose content is Collapsed, and applies a written ratio" do
+    root = ContainerUI::Widgets.panel
+    first = ContainerUI::Widgets.panel
+    second = ContainerUI::Widgets.panel
+    split = ContainerUI::Widgets.split_pane(first, second, 0.5_f32, collapsed_extent: 20_f32,
+      layout: ContainerLayout::Style.new(grow: 1_f32))
+    root << split
+    driver = ContainerUI::TestDriver.new(root, 200_f32, 70_f32)
+    driver.frame.box(first).width.should eq(100_f32)
+    first << ContainerUI::Collapsed.new
+    driver.refresh.box(first).width.should eq(20_f32)
+    first.delete(ContainerUI::Collapsed)
+    split << ContainerUI::Amount.new(0.25_f32)
+    driver.refresh.box(first).width.should eq(50_f32)
   ensure
     driver.try &.close
   end

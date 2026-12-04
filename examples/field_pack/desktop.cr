@@ -49,7 +49,7 @@ module Garnet::Examples::FieldPack
         now = Time.instant
         ui.advance(now - clock)
         clock = now
-        ui.theme = view.high_contrast.get ? CONTRAST : STANDARD
+        ui.theme = view.high_contrast? ? CONTRAST : STANDARD
         layout_start = Time.instant
         frame = ui.layout(width.to_f32, height.to_f32)
         @layout_ms << (Time.instant - layout_start).total_milliseconds if capture
@@ -71,7 +71,7 @@ module Garnet::Examples::FieldPack
       end
       if capture
         raise "Inventory smoke stopped early" unless index == 90
-        puts "FIELD_PACK_PASS items=#{View::ITEM_COUNT} frames=#{index} pinned=#{view.pinned.get.try(&.id)} traveler=#{view.traveler.buffer.text}"
+        puts "FIELD_PACK_PASS items=#{View::ITEM_COUNT} frames=#{index} pinned=#{view.pinned.try(&.id)} traveler=#{view.traveler.buffer.text}"
         report("layout", @layout_ms)
         report("render_and_present", @render_ms)
       end
@@ -86,7 +86,7 @@ module Garnet::Examples::FieldPack
         capture(renderer, image, File.join(directory, "inventory.ppm"))
         click(frame, "search")
         key(input, :f2)
-        raise "Text focus forwarded F2 to the game" if view.settings.get
+        raise "Text focus forwarded F2 to the game" if view.settings?
         @router.text_input("Tideglass Charm 0002")
         key(input, :z, :control)
         raise "Undo failed" unless view.search.buffer.text.empty?
@@ -94,9 +94,9 @@ module Garnet::Examples::FieldPack
       when 1
         click(frame, "item-2")
         click(frame, "pin")
-        raise "Quick slot did not retain the item ID" unless view.pinned.get.try(&.id) == 2
+        raise "Quick slot did not retain the item ID" unless view.pinned.try(&.id) == 2
         key(input, :f2)
-        raise "Unclaimed F2 did not open settings" unless view.settings.get
+        raise "Unclaimed F2 did not open settings" unless view.settings?
       when 2
         click(frame, "traveler")
         key(input, :a, :control)
@@ -104,11 +104,11 @@ module Garnet::Examples::FieldPack
         raise "Preedit changed committed name" unless view.traveler.buffer.text == "Avery"
         @router.text_input("Marin")
         click(frame, "theme")
-        raise "Setting did not change" unless view.high_contrast.get
+        raise "Setting did not change" unless view.high_contrast?
       when 3
         capture(renderer, image, File.join(directory, "settings.ppm"))
         key(input, :escape)
-        raise "Modal did not dismiss" if view.settings.get
+        raise "Modal did not dismiss" if view.settings?
       when 4
         click(frame, "clear")
       else
@@ -118,7 +118,7 @@ module Garnet::Examples::FieldPack
         end
         if index == 89
           raise "Inventory did not scroll" unless frame.find(test_id: "item-1").empty?
-          raise "Scrolling changed the quick slot" unless view.pinned.get.try(&.id) == 2
+          raise "Scrolling changed the quick slot" unless view.pinned.try(&.id) == 2
         end
         node = frame.accessibility.find(&.role.scroll_view?).not_nil!
         bounds = node.bounds

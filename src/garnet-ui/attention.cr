@@ -1,6 +1,6 @@
 module Garnet::UI
   # What an element shows, reduced to a number that changes when it does
-  # (usually `value.hash`). Elements with a `Bound` value use the binding's
+  # (usually `value.hash`). Elements with a `Bind` use their first binding's
   # instead.
   struct Fingerprint < Garnet::Component
     getter value : UInt64
@@ -26,12 +26,13 @@ module Garnet::UI
     end
   end
 
-  # A control's link to a value it shows and edits, checked by every layout.
-  # See `ValueBinding`.
+  # One link between an element and a value elsewhere, held by a `Bind`
+  # and synced by `Root#layout` and `BindingSystem`. See `ValueSync`,
+  # `Apply` and `ValueBinding`.
   abstract class Binding
-    # Reads the source if it may have changed and shows a new value, unless
-    # the control is being edited. Returns whether it showed one.
-    abstract def sync : Bool
+    # Brings *entity* (the element the `Bind` is on) and the bound value in
+    # step. Returns whether it changed either.
+    abstract def sync(entity : Entity) : Bool
 
     # The fingerprint of the value shown.
     abstract def fingerprint : UInt64
@@ -48,7 +49,7 @@ module Garnet::UI
   # * the control's commits go through `#write`, which writes the source and
   #   takes the result as seen, so it doesn't bounce back.
   #
-  # Put it on the element with `Bound`; give that a `Garnet::Name` and
+  # Put it on the element with `Bind`; give that a `Garnet::Name` and
   # `Attention` makes it glow when the value changes in view, or changed
   # while out of view.
   class ValueBinding(T) < Binding
@@ -61,6 +62,11 @@ module Garnet::UI
       @value = @read.call
     end
 
+    def sync(entity : Entity) : Bool
+      sync
+    end
+
+    # Pulls the source as `#sync(entity)` does.
     def sync : Bool
       revision = @revision.call
       return false if revision == @seen || @editing.try(&.call)
@@ -87,18 +93,10 @@ module Garnet::UI
     end
   end
 
-  # Puts a `Binding` on an element, for `Root#layout` to sync.
-  struct Bound < Garnet::Component
-    getter binding : Binding
-
-    def initialize(@binding : Binding)
-    end
-  end
-
   # Remembers what elements looked like when last visible, to tell what
   # changed since the user last saw it. The `ui.attention` system consults
   # it every frame with the elements the previous layout showed (every
-  # visible element with a `Garnet::Name`, fingerprinted by its `Bound` value
+  # visible element with a `Garnet::Name`, fingerprinted by its `Bind` value
   # or `Fingerprint`):
   #
   # * An element whose fingerprint differs gets `Changed` for `#duration`

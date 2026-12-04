@@ -41,13 +41,6 @@ module Garnet::UI
       end
     end
 
-    def bind(source : Signals::Readable(T), &block : T ->) : Nil forall T
-      check
-      watch = Signals.watch(source) { |value, _| block.call(value) }
-      on_close { watch.close }
-      block.call(source.get)
-    end
-
     protected def own(scope : Scope) : Nil
       check
       @owned_scopes << scope
@@ -110,84 +103,8 @@ module Garnet::UI
       end
     end
 
-    # Bind a conditional branch under a retained parent. The inactive branch is destroyed.
-    def self.show(parent : Entity, scope : Scope, visible : Signals::Readable(Bool), &build : Scope -> Entity) : Nil
-      branch = nil.as(Entity?)
-      scope.bind(visible) do |should_show|
-        if should_show
-          branch ||= mount(parent, &build)
-        elsif active = branch
-          branch = nil
-          discard(parent, active)
-        end
-      end
-      scope.on_close do
-        if active = branch
-          discard(parent, active)
-        end
-      end
-    end
-
-    # Rebuild a fragment when the supplied value changes.
-    def self.dynamic(parent : Entity, source : Signals::Readable(T), *, style : Style = Style.new,
-                     &build : Scope, T -> Entity) : Entity forall T
-      container = mount(parent) { Widgets.panel(style) }
-      branch = nil.as(Entity?)
-      container[Retained].scope.bind(source) do |value|
-        replacement = mount(container) { |scope| build.call(scope, value) }
-        previous = branch
-        branch = replacement
-        discard(container, previous) if previous
-      end
-      container
-    end
-
-    # Keys retain entities, local state, and handlers across updates and moves.
-    def self.for_each(parent : Entity, items : Signals::Readable(Array(T)), *,
-                      key : Proc(T, K), style : Style = Style.new,
-                      &build : Scope, Signals::Readable(T) -> Entity) : Entity forall T, K
-      list = mount(parent) { Widgets.panel(style) }
-      entries = {} of K => Tuple(Entity, Signals::State(T))
-      list[Retained].scope.bind(items) do |values|
-        keys = values.map { |value| key.call(value) }
-        raise ArgumentError.new("Retained UI lists require distinct keys") unless keys.uniq.size == keys.size
-        next_entries = {} of K => Tuple(Entity, Signals::State(T))
-        added = [] of Entity
-        begin
-          keys.each_with_index do |id, index|
-            next_entries[id] = entries[id]? || begin
-              state = Signals::State(T).new(values[index])
-              child = mount(list) { |scope| build.call(scope, state) }
-              added << child
-              {child, state}
-            end
-          end
-        rescue error
-          added.each &.kill!
-          raise error
-        end
-        entries.each { |id, (child, _)| child.kill! unless next_entries.has_key?(id) }
-        ordered = keys.map { |id| next_entries[id][0] }
-        if list.children.to_a != ordered
-          ordered.each do |child|
-            if owner = list.world
-              owner.reparent(child, nil)
-              owner.reparent(child, list)
-            else
-              list.delete(child)
-              list << child
-            end
-          end
-        end
-        entries = next_entries
-        Signals.batch do
-          keys.each_with_index { |id, index| entries[id][1].set(values[index]) }
-        end
-      end
-      list
-    end
-
-    private def self.discard(parent : Entity, branch : Entity) : Nil
+    # Despawns *branch*, a child of *parent* that `mount` built, closing its scope.
+    def self.unmount(parent : Entity, branch : Entity) : Nil
       branch[Retained]?.try(&.scope.close)
     ensure
       branch.kill!

@@ -10,7 +10,7 @@ alias Layout = Garnet::Layout
 
 # Application-owned animation; widgets and the layout engine own no clock.
 class ButtonAnimation
-  @value : Garnet::Signals::State(Float32) = Garnet::Signals::State.new(0_f32)
+  @value = 0_f32
   @tween : Garnet::Animation::Tween(Float32)?
   @target = 0_f32
 
@@ -19,16 +19,19 @@ class ButtonAnimation
 
   def advance(delta : Time::Span)
     state = @entity[UI::Interactive].state
-    target = state.pressed.get ? 1_f32 : (state.hovered.get ? 0.65_f32 : (state.focused.get ? 0.35_f32 : 0_f32))
+    target = state.pressed? ? 1_f32 : (state.hovered? ? 0.65_f32 : (state.focused? ? 0.35_f32 : 0_f32))
     if target != @target
       @target = target
-      @tween = Garnet::Animation::Tween(Float32).new(@value, @value.get, target, 120.milliseconds) { |from, to, amount| from + (to - from)*amount.to_f32 }
+      @tween = Garnet::Animation::Tween(Float32).new(@value, target, 120.milliseconds) { |from, to, amount| from + (to - from)*amount.to_f32 }
     end
-    @tween.try(&.advance(delta))
+    @tween.try do |tween|
+      tween.advance(delta)
+      @value = tween.value
+    end
     base = Garnet::Color.new(0.08_f32, 0.14_f32, 0.24_f32, 1_f32)
     highlight = Garnet::Color.new(0.14_f32, 0.4_f32, 0.54_f32, 1_f32)
-    @entity << UI::Style.new(@style.layout, base.lerp(highlight, @value.get), clip: true)
-    @entity << Garnet::Scene::Components::Transform.new(x: @value.get*2_f32)
+    @entity << UI::Style.new(@style.layout, base.lerp(highlight, @value), clip: true)
+    @entity << Garnet::Scene::Components::Transform.new(x: @value*2_f32)
   end
 end
 

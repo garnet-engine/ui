@@ -71,11 +71,8 @@ module Garnet::UI
     getter anchor : Int32
     getter composition : String?
     getter? multiline : Bool
-    @changes : Signals::State(String)
-
-    def changes : Signals::Readable(String)
-      @changes
-    end
+    # Increments whenever `#text` changes, so readers can tell by comparing it.
+    getter revision : UInt64 = 0_u64
 
     @breaks : Array(Int32)
 
@@ -85,7 +82,6 @@ module Garnet::UI
       end
       validate(@text)
       @breaks = boundaries(@text)
-      @changes = Signals::State(String).new(@text)
       @cursor = @anchor = @text.bytesize
     end
 
@@ -281,7 +277,7 @@ module Garnet::UI
       @breaks = next_breaks
       @cursor = @anchor = @breaks.find { |point| point >= end_offset }.not_nil!
       cancel_composition
-      @changes.set(@text)
+      @revision &+= 1
     end
 
     private def restore(from : Array(Edit), to : Array(Edit)) : Nil
@@ -289,7 +285,7 @@ module Garnet::UI
       to << Edit.new(@text, @anchor, @cursor)
       @text, @anchor, @cursor = edit.text, edit.anchor, edit.cursor
       @breaks = boundaries(@text)
-      @changes.set(@text)
+      @revision &+= 1
     end
 
     private def replacing(range : Range(Int32, Int32), value : String) : String

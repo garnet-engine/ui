@@ -212,7 +212,7 @@ describe AttentionUI::ValueBinding do
       show: ->(points : Int32) { shown << points; label << AttentionUI::Caption.new(AttentionUI::Label.new(points.to_s, family)); nil },
       write: ->(points : Int32) { health.set(S::Health.new(points)); nil },
       editing: -> { editing })
-    label << AttentionUI::Bound.new(binding)
+    label << AttentionUI::Bind.new(binding)
     label << Garnet::Name.new("field:player/health")
     S.frame(world, view)
 

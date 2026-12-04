@@ -29,9 +29,6 @@ dependencies:
   unibreak:
     github: garnet-engine/unibreak.cr
     branch: main
-  garnet-signals:
-    github: garnet-engine/signals
-    branch: main
   garnet-animation:
     github: garnet-engine/animation
     branch: main

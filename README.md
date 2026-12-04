@@ -3,20 +3,17 @@
 Use `Garnet::UI::Messages` to format labels with a configured fallback catalog.
 For example, `format("fr-CA", "menu.play")` checks Canadian French, French and
 the configured default. Pass named arguments as a string hash for placeholders
-such as `{player}`. Keep the active locale in a signal to update reactive
-labels when it changes.
+such as `{player}`. A label built from a block shows its current result:
 
 ```crystal
-locale = Garnet::Signals::State.new("en")
-caption = Garnet::Signals::Computed.new { messages.format(locale.get, "menu.play") }
-Garnet::UI::Components.mount(parent) do |scope|
-  Garnet::UI::Widgets.label(scope, caption, family)
-end
-locale.set("fr-CA")
+locale = "en"
+parent << Garnet::UI::Widgets.label(family) { messages.format(locale, "menu.play") }
+locale = "fr-CA"
 ```
 
-The next layout uses the updated caption for text measurement, drawing, and
-accessibility. Closing the scope releases the binding. Dialogue and headless
+The next layout recomputes the text and uses it for measurement, drawing and
+accessibility (pass `revision:` to recompute only when a number changes; see
+[Reactivity](#reactivity-entities-components-and-bindings)). Dialogue and headless
 code can use the same catalog directly through [Garnet Localization](../localization).
 
 The GLFW adapter routes D-pad focus, A activation and
@@ -128,7 +125,7 @@ listeners on the current target; `stop_immediate_propagation` also stops them.
 structural edits are allowed but invalidate pending routes immediately.
 
 There is one primary pointer. Down implicitly captures its owner until up or
-cancellation; releasing elsewhere does not click. Hover signals follow the
+cancellation; releasing elsewhere does not click. Hover state follows the
 actual hit path while captured moves/up still route to the pressed owner.
 `tab(reverse: true)` cycles focus through eligible entries in paint order;
 `activate` invokes the same click action. The menu maps Tab/Shift-Tab and
@@ -139,9 +136,11 @@ Reparenting within the same root cancels stale focus/capture routes but preserve
 the live widget's handlers for the next presented frame.
 Routing is synchronous and not reentrant; use `defer` for nested input work.
 
-`hovered`, `pressed` and `focused` are typed signals written by the router.
-Application-owned tracks/tweens can consume them; UI owns no clock or update
-loop. Callback exceptions propagate to the caller after dispatch cleanup.
+`hovered?`, `pressed?` and `focused?` are plain state written by the router;
+`Interaction#revision` increments whenever one changes, so code that reads
+them can skip unchanged frames. `ui.states` mirrors them into `Hovered`,
+`Pressed` and `Focused` components. Application-owned tracks and tweens can
+read them; UI owns no clock or update loop. Callback exceptions propagate to the caller after dispatch cleanup.
 No global input hooks or native callbacks are installed by requiring this shard.
 
 Labels retain paragraph geometry through the text-layout primitive's bounded
@@ -297,18 +296,19 @@ ui = U::Root.new(panel, theme: theme)
 Replace `ui.theme` to retint token-driven paint on the next layout.
 `Foreground` supplies a label color token, and `Icon` fits an authored
 vector path into its box. `Components.mount` builds a retained entity
-once and owns its signal watches and cleanup callbacks. `show` mounts
-a conditional branch, `for_each` keeps rows by key, and typed `Context`
-keys share values through component scopes. Watches close when the owning
-UI root observes detachment or closes.
+once and gives it a `Scope` for timers and cleanup callbacks;
+`Components.unmount` despawns it and closes the scope. Typed `Context`
+keys share values through component scopes. Scopes close when the owning
+UI root observes detachment or closes. `Show` and `ListOf` (below) mount
+and unmount subtrees this way.
 
 `Bounds` publishes transformed, clipped bounds after layout.
 `Frame#find` matches visible semantic roles, labels and test IDs.
 `Widgets.popover` creates a root-level anchored overlay, with optional
 modal focus. The overlay follows the current solved geometry and flips
 above its anchor if it would overflow below. The shared router supports
-checkboxes, switches, radio groups, sliders, tabs and collapsibles through
-ordinary typed signals and handlers. Use `corners: {tl, tr, br, bl}` for
+checkboxes, switches, radio groups, sliders, tabs and collapsibles; each
+keeps its state in a value component (below). Use `corners: {tl, tr, br, bl}` for
 individual corner radii.
 
 ## Stylesheets
@@ -378,7 +378,7 @@ installs in `PrepareRender`, before layout:
 | System | Does |
 |---|---|
 | `ui.states` | sets `Hovered`, `Pressed`, `Focused` and `Disabled` from interaction |
-| `ui.bindings` | brings `Bound` values up to date |
+| `ui.bindings` | syncs every `Bind` (see below) |
 | `ui.attention` | sets `Changed` (with an expiry) and `Badged` from the last layout |
 | `ui.styles` | applies stylesheets |
 
@@ -387,37 +387,99 @@ installs in `PrepareRender`, before layout:
 calls `world.frame(seconds)` before `root.layout`. `Changed` is removed by
 `Garnet::Expiry` (`garnet-ecs/gameplay`), so it shares the world's clocks.
 
-## Attention and value bindings
+## Reactivity: entities, components and bindings
 
-Both work by looking, not by being told, which matches the pull-based ECS
-underneath. Nothing has to report a change.
+The UI has no signals, observers or virtual tree. The entity hierarchy *is*
+the UI tree, and everything reactive is pulled: each frame, code looks at
+what it depends on and skips the work when a revision says nothing changed.
 
-**Value bindings** tie a control to a value that lives elsewhere, such as a
-game entity's component or a document property, in both directions.
-`ValueBinding(T)` takes a *revision* (a number that changes whenever the
-value may have, such as `Garnet::ComponentRef#revision`), a *read*, a *show*
-that updates the control, and optionally a *write* and an *editing* check.
-Put it on the element with `Bound`, and `ui.bindings` keeps it current:
+**Characteristics and local state are components.** A widget's state lives
+in a value component on its entity, which the widget's handlers write and
+layout and drawing read:
+
+| Component | Holds | Used by |
+|---|---|---|
+| `Checked` | on/off | checkbox, switch, toggle and radio items |
+| `Amount` | a number | slider, number input, progress, split pane ratio |
+| `Choice` | selected index or nil | tabs, radio group, select, accordion |
+| `SelectedId` | selected id or nil | tree |
+| `Shown` | visible or `display: none` | dialogs, popovers, menus, tab pages |
+| `LabelText` | the text a label shows | labels |
+| `Collapsed` | marker | content a split pane shows as a rail |
+
+Read them like any component (`dialog[UI::Shown].shown?`) and write them to
+drive the widget (`dialog << UI::Shown.new(true)`).
+
+**Bindings are components too.** A `Bind` holds an element's bindings, and
+`ui.bindings` syncs every `Bind` in the world early in the frame (layout
+syncs again just before reading the element, which costs one revision
+comparison when nothing changed). A binding connects a value component to a
+`Target(T)`: something with a `revision` (nil when unknown), a `read` and,
+if writable, a `write`.
 
 ```crystal
-health = player.component_ref(Health)
-binding = U::ValueBinding(Int32).new(
-  revision: -> { health.revision || 0_u64 },
-  read: -> { health.get?.try(&.points) || 0 },
-  show: ->(points : Int32) { field.buffer.replace_all(points.to_s); nil },
-  write: ->(points : Int32) { health.set(Health.new(points)); nil },
-  editing: -> { control[U::Interactive].state.focused.get })
-control << U::Bound.new(binding)
-binding.write(12) # from the control's commit
+# Two-way: a slider edits `Settings#volume` on another entity, and changes
+# made by the game show in the slider.
+slider = UI::Widgets.slider
+slider << UI::Bind.value(UI::Amount, UI.field(player, Settings, volume))
+
+# One-way: text computed from game state, recomputed only when the revision moves.
+score = UI::Widgets.label(family, revision: -> { game.revision }) { "Score #{game.score}" }
+
+# Restyle an element whenever a value changes.
+row << UI::Bind.apply(-> { selection.includes?(id) }) do |node, selected|
+  node << UI::BoxStyle.new(fill: selected ? :primary : nil)
+end
 ```
 
-A binding reads the value only when its revision moves, and shows it if it
-differs. While the control is being edited, the update waits. Writes go to
-the source and count as seen, so they don't bounce back.
+`UI.field(entity, Component, field)` builds a type-safe `FieldTarget` from a
+field name: it reads the getter, writes `copy_with(field: value)`, and takes
+its revision from the World (`World#revision?`), so an unchanged component
+costs one lookup and no read. Use `UI.field(entity, Component, music?)` for a
+`getter?` field. `ComputedTarget` wraps a closure (cached by an optional
+revision) and `ProcTarget` wraps external state. A two-way sync
+(`ValueSync`) follows three rules:
+
+* the target's revision moved: its value is copied into the component;
+* the component changed (the user edited the widget): its value is written
+  to the target, and the target's new revision counts as seen so it does not
+  bounce back;
+* both changed since the last sync: **the user's edit wins**.
+
+A read-only target always wins over an edit. When neither side changed a
+sync compares two numbers and reads nothing.
+
+To bind to a value in another World, such as a property of a
+`Garnet::SceneData::AssetDocument` whose document revision says when it
+changed, subclass `Target(T)`; the binding rules are the same.
+
+**Structure follows data the same way.** `ListOf` keeps an element's
+children in step with a collection by key: a new key spawns a child from the
+template, a removed key despawns its child (closing its scope), and a new
+order moves children. Children of keys that stay keep their entity, state
+and handlers; their `ListItem` takes the new value and increments its
+revision, so bindings inside the row update in place.
+
+```crystal
+inventory << UI::ListOf.new(-> { bag.items }, key: ->(item : Item) { item.id },
+  revision: -> { bag.revision }) do |item, _scope|
+  UI::Widgets.label(family, revision: -> { item.revision }) { item.value.name }
+end
+```
+
+`Show` spawns its template's subtree while a condition holds and despawns it
+when it turns false, so a hidden branch costs nothing. To keep a hidden
+subtree and its state, give it `Shown` instead. Both reconcile during layout
+before the element's children are read, and both read their source only when
+its revision moves (or every layout, comparing values, without one).
+
+`ValueBinding(T)` remains for controls whose value is shown through a
+custom *show* procedure and that defer updates while being edited; it goes
+in a `Bind` like any other binding.
 
 **Attention** marks what has changed since the user last saw it. Give an
 element a `Garnet::Name`, which works like an HTML id. Its fingerprint comes
-from its `Bound` value or from a `Fingerprint` (`Fingerprint.of(name)`).
+from its first `Bind` binding's value or from a `Fingerprint` (`Fingerprint.of(name)`).
 `Root#attention` remembers each id's fingerprint from when it was last
 visible (on screen, not clipped or scrolled away). When a visible element's
 fingerprint has changed, `ui.attention` gives it `Changed` for
@@ -438,9 +500,8 @@ standard one draws a fading `:ring` glow and a `:primary` dot.
 Call `ui.advance(delta)` before layout to drive scope-owned timers and
 transitions. `scope.after` and `scope.interval` return timers that stop on
 `close` (`cancel` remains as a deprecated alias); `closed?` reports it.
-`Components.dynamic(parent, source)` rebuilds just its own fragment when
-the value changes. `Transitions.box` and `Transitions.icon` animate
-signal-driven paint using Garnet's animation shard. `Theme.dark` and
+`Transitions.box` and `Transitions.icon` animate paint from a `Target`
+toward each new value using Garnet's animation shard. `Theme.dark` and
 `Theme.light` provide the default tokens. Use `with_colors` to override
 them and `StyleVariants` to share named box styles.
 
@@ -537,5 +598,5 @@ padding: 8)` take any number; a number for a length means points.
 
 - **Incremental Yoga layout:** `UI::Root` retains a `Layout::Tree(Entity)` across frames, updating only dirty styles/children/measurements and skipping Yoga layout on unchanged frames (`Root#layout_stats`).
 - **Rich text:** `UI::RichLabel`, `UI::RichCaption`, and `UI::Widgets.rich_text` lay out attributed multi-span markup (`<b>`, `<i>`, `<u>`, `<s>`, `<color=#hex>`, `<size=N>`, `<link=target>`, `<icon=name/>`) with clickable link callbacks.
-- **Declarative `.theme.json` & `.ui.json`:** `UI::ThemeAsset` (`garnet-theme-v1`) defines design tokens (`colors`, `spacing`, `radii`, `typography`), and `UI::Declarative::Document` (`garnet-ui-v1`) instantiates retained widget trees with reactive signal bindings, localization keys, theme tokens, and action handlers (registered with `Content::Importer` as `"theme"` and `"ui"`).
+- **Declarative `.theme.json` & `.ui.json`:** `UI::ThemeAsset` (`garnet-theme-v1`) defines design tokens (`colors`, `spacing`, `radii`, `typography`), and `UI::Declarative::Document` (`garnet-ui-v1`) instantiates retained widget trees with value bindings (`MountContext#values`, a `Target(String)` per `"bind"` key), localization keys, theme tokens, and action handlers (registered with `Content::Importer` as `"theme"` and `"ui"`).
 - **World-space UI:** `UI::WorldUI3D` renders a `UI` tree onto a 3D quad (`to_draw3d`) and raycasts 3D world rays into UI layout coordinates (`raycast`, `pointer_move`, `pointer_click`).

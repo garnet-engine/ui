@@ -46,17 +46,23 @@ describe "retained UI runtime" do
     view.try &.close
   end
 
-  it "rebuilds a reactive fragment and closes the old scope" do
+  it "rebuilds a keyed fragment and closes the old scope" do
     root = RuntimeUI::Widgets.panel
     view = RuntimeUI::Root.new(root)
-    source = Garnet::Signals::State(Int32).new(1)
+    source = 1
     closed = [] of Int32
-    block = RuntimeUI::Components.dynamic(root, source) do |scope, value|
+    block = RuntimeUI::Widgets.panel
+    block << RuntimeUI::ListOf.new(-> { [source] }, key: ->(value : Int32) { value }) do |item, scope|
+      value = item.value
       scope.on_close { closed << value }
       RuntimeUI::Widgets.panel
     end
+    root << block
+    view.layout(40_f32, 40_f32)
     first = block.children.first
-    source.set(2)
+    source = 2
+    first.dead?.should be_false
+    view.layout(40_f32, 40_f32)
     first.dead?.should be_true
     closed.should eq([1])
     block.children.size.should eq(1)
@@ -68,18 +74,20 @@ end
 it "animates box radius, opacity and themed paint through the scope clock" do
   parent = RuntimeUI::Widgets.panel
   view = RuntimeUI::Root.new(parent, RuntimeUI::Theme.dark)
-  styles = Garnet::Signals::State(RuntimeUI::BoxStyle).new(RuntimeUI::BoxStyle.new(fill: :surface))
+  style = RuntimeUI::BoxStyle.new(fill: :surface)
+  styles = RuntimeUI::ComputedTarget(RuntimeUI::BoxStyle).new { style }
   box = RuntimeUI::Components.mount(parent) do |scope|
     entity = RuntimeUI::Widgets.panel
     RuntimeUI::Transitions.box(scope, entity, styles, 100.milliseconds) { view.theme }
     entity
   end
-  styles.set(RuntimeUI::BoxStyle.new(fill: :primary, radius: 12_f32, opacity: 0.5_f32))
+  style = RuntimeUI::BoxStyle.new(fill: :primary, radius: 12_f32, opacity: 0.5_f32)
+  view.advance(Time::Span.zero)
   view.advance(50.milliseconds)
-  style = box[RuntimeUI::BoxStyle]
-  style.radius.should eq(6_f32)
-  style.opacity.should eq(0.75_f32)
-  style.fill.should eq(view.theme.color(:surface).lerp(view.theme.color(:primary), 0.5_f32))
+  current = box[RuntimeUI::BoxStyle]
+  current.radius.should eq(6_f32)
+  current.opacity.should eq(0.75_f32)
+  current.fill.should eq(view.theme.color(:surface).lerp(view.theme.color(:primary), 0.5_f32))
   view.advance(50.milliseconds)
   box[RuntimeUI::BoxStyle].fill.should eq(:primary)
 ensure
@@ -129,23 +137,35 @@ ensure
   view.try &.close
 end
 
-it "disposes conditional branches immediately and leaves room to mount them again" do
+it "despawns a Show branch when its condition turns false and spawns it again" do
   root = RuntimeUI::Widgets.panel
-  open = Garnet::Signals::State(Bool).new(true)
-  scope = RuntimeUI::Scope.new
+  holder = RuntimeUI::Widgets.panel
+  root << holder
+  view = RuntimeUI::Root.new(root)
+  open = true
   calls = 0
-  RuntimeUI::Components.show(root, scope, open) do |child|
-    child.on_close { calls += 1 }
+  show = RuntimeUI::Show.new(-> { open }) do |scope|
+    scope.on_close { calls += 1 }
     RuntimeUI::Widgets.panel
   end
-  open.set(false)
-  root.children.size.should eq(0)
+  holder << show
+  view.layout(40_f32, 40_f32)
+  holder.children.size.should eq(1)
+  first = holder.children.first
+  open = false
+  view.layout(40_f32, 40_f32)
+  holder.children.size.should eq(0)
+  first.dead?.should be_true
   calls.should eq(1)
-  open.set(true)
-  root.children.size.should eq(1)
-  scope.close
-  root.children.size.should eq(0)
+  open = true
+  view.layout(40_f32, 40_f32)
+  holder.children.size.should eq(1)
+  holder.children.first.same?(first).should be_false
+  show.close(holder)
+  holder.children.size.should eq(0)
   calls.should eq(2)
+ensure
+  view.try &.close
 end
 
 describe "UI errors and teardown" do

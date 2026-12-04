@@ -1,25 +1,31 @@
 module Garnet::UI
+  # Draws a check mark or a switch for the element's `Checked`.
   struct Selected < Garnet::Component
-    getter checked : Signals::Readable(Bool)
-
-    def initialize(@checked : Signals::Readable(Bool), @switch = false)
+    def initialize(@switch = false)
     end
 
-    def value : String
-      checked.get ? "On" : "Off"
+    # Whether *entity* is checked.
+    def checked?(entity : Entity) : Bool
+      entity[Checked]?.try(&.value) || false
     end
 
-    protected def draw(canvas, width : Float32, height : Float32, theme : Theme) : Float32
+    # The accessibility value of *entity*.
+    def value(entity : Entity) : String
+      checked?(entity) ? "On" : "Off"
+    end
+
+    protected def draw(canvas, entity : Entity, width : Float32, height : Float32, theme : Theme) : Float32
+      checked = checked?(entity)
       size = {16_f32, width, height}.min
       return 0_f32 unless size > 0
       wide = @switch ? {size * 1.8_f32, width}.min : size
       y = (height - size) / 2_f32
-      accent = checked.get ? Garnet::Color.new(0.16_f32, 0.55_f32, 0.72_f32, 1_f32) : Garnet::Color.new(0.26_f32, 0.28_f32, 0.31_f32, 1_f32)
+      accent = checked ? Garnet::Color.new(0.16_f32, 0.55_f32, 0.72_f32, 1_f32) : Garnet::Color.new(0.26_f32, 0.28_f32, 0.31_f32, 1_f32)
       canvas.fill(Vector::Path.build { |path| path.round_rect(0, y, wide, size, @switch ? size/2 : 3_f32) }, accent)
       if @switch
-        x = checked.get ? wide - size/2_f32 : size/2_f32
+        x = checked ? wide - size/2_f32 : size/2_f32
         canvas.fill(Vector::Path.build { |path| path.circle(x, y + size/2_f32, size*0.32_f32) }, Garnet::Color::WHITE)
-      elsif checked.get
+      elsif checked
         mark = Vector::Path.build do |path|
           path.move_to(size*0.2_f32, y + size*0.51_f32)
           path.line_to(size*0.43_f32, y + size*0.72_f32)
@@ -31,30 +37,37 @@ module Garnet::UI
     end
   end
 
+  # A slider's bounds; its number is the element's `Amount`.
   struct RangeControl < Garnet::Component
-    getter value : Signals::State(Float32), minimum : Float32, maximum : Float32, step : Float32
+    getter minimum : Float32, maximum : Float32, step : Float32
 
-    def initialize(@value, @minimum = 0_f32, @maximum = 1_f32, @step = 0_f32)
-      unless {minimum, maximum, step, value.get}.all?(&.finite?) && minimum < maximum && step >= 0
+    def initialize(@minimum = 0_f32, @maximum = 1_f32, @step = 0_f32)
+      unless {minimum, maximum, step}.all?(&.finite?) && minimum < maximum && step >= 0
         raise ArgumentError.new("Expected finite increasing slider bounds and nonnegative step")
       end
     end
 
-    def set_fraction(fraction : Float32) : Nil
-      set((minimum.to_f64 + fraction.clamp(0_f32, 1_f32) * (maximum.to_f64 - minimum)).to_f32)
+    # *entity*'s number.
+    def value(entity : Entity) : Float32
+      entity[Amount]?.try(&.value) || minimum
     end
 
-    def adjust(sign : Int32) : Nil
+    def set_fraction(entity : Entity, fraction : Float32) : Nil
+      set(entity, (minimum.to_f64 + fraction.clamp(0_f32, 1_f32) * (maximum.to_f64 - minimum)).to_f32)
+    end
+
+    def adjust(entity : Entity, sign : Int32) : Nil
       increment = step > 0 ? step : (maximum - minimum) / 100_f32
-      set(value.get + sign * increment)
+      set(entity, value(entity) + sign * increment)
     end
 
-    def fraction : Float32
-      ((value.get.clamp(minimum, maximum).to_f64 - minimum) / (maximum.to_f64 - minimum)).to_f32
+    def fraction(entity : Entity) : Float32
+      ((value(entity).clamp(minimum, maximum).to_f64 - minimum) / (maximum.to_f64 - minimum)).to_f32
     end
 
-    protected def draw(canvas, width : Float32, height : Float32)
+    protected def draw(canvas, entity : Entity, width : Float32, height : Float32)
       return unless width > 0 && height > 0
+      fraction = fraction(entity)
       radius = {6_f32, width/2_f32, height/2_f32}.min
       center = height / 2_f32
       rail = Vector::Path.build { |path| path.round_rect(0_f32, center - radius/3_f32, width, radius*2/3_f32, radius/3_f32) }
@@ -63,92 +76,103 @@ module Garnet::UI
       canvas.fill(knob, Garnet::Color.new(0.16_f32, 0.55_f32, 0.72_f32, 1_f32))
     end
 
-    private def set(number : Float32) : Nil
+    # Writes *number*, stepped and clamped, as *entity*'s `Amount`.
+    def set(entity : Entity, number : Float32) : Nil
+      return unless number.finite?
       number = (minimum.to_f64 + ((number.to_f64 - minimum) / step).round * step).to_f32 if step > 0 && minimum < number < maximum
-      value.set(number.clamp(minimum, maximum))
+      entity << Amount.new(number.clamp(minimum, maximum))
     end
   end
 
   module Widgets
-    def self.checkbox(state : Signals::State(Bool), label : Label? = nil, style : Style = control_style) : Entity
-      toggle(state, label, style, false)
+    # A checkbox whose `Checked` starts as *checked*; clicking toggles it.
+    def self.checkbox(label : Label? = nil, style : Style = control_style, *, checked : Bool = false) : Entity
+      toggle(checked, label, style, false)
     end
 
-    def self.switch(state : Signals::State(Bool), label : Label? = nil, style : Style = control_style) : Entity
-      toggle(state, label, style, true)
+    # A switch whose `Checked` starts as *checked*; clicking toggles it.
+    def self.switch(label : Label? = nil, style : Style = control_style, *, checked : Bool = false) : Entity
+      toggle(checked, label, style, true)
     end
 
-    def self.slider(value : Signals::State(Float32), *, minimum = 0_f32, maximum = 1_f32, step = 0_f32,
+    # A slider whose `Amount` starts at *value*; dragging and the arrow keys write it.
+    def self.slider(value : Float32 = 0_f32, *, minimum = 0_f32, maximum = 1_f32, step = 0_f32,
                     style : Style = control_style) : Entity
       node = button(style: style)
-      control = RangeControl.new(value, minimum, maximum, step)
+      control = RangeControl.new(minimum, maximum, step)
       node << control
+      node << Amount.new(value.clamp(minimum, maximum))
       node << Semantics.new(:slider)
       state = node[Interactive].state
       {EventKind::PointerDown, EventKind::PointerMove}.each do |kind|
         state.on(kind) do |event|
           point = event.local_position
-          if state.pressed.get && point && event.target_width > 0
+          if state.pressed? && point && event.target_width > 0
             fraction = point[0] / event.target_width
-            event.defer { control.set_fraction(fraction) }
+            event.defer { control.set_fraction(node, fraction) }
           end
         end
       end
       node
     end
 
-    def self.radio_group(values : Indexable(T), labels : Indexable(Label), selected : Signals::State(T),
-                         *, style : Style = Style.new) : Entity forall T
-      raise ArgumentError.new("Expected matching radio values and labels") unless values.size == labels.size
+    # A radio group whose `Choice` is the selected index (*selected* initially).
+    # Each item is `Checked` while its index is chosen.
+    def self.radio_group(labels : Indexable(Label), *, selected : Int32? = nil, style : Style = Style.new) : Entity
       node = panel(style)
-      values.each_with_index do |value, index|
-        item = button(labels[index], control_style)
-        item << Selected.new(Signals::Computed(Bool).new { selected.get == value })
+      node << Choice.new(selected)
+      labels.each_with_index do |label, index|
+        item = button(label, control_style)
+        item << Selected.new
         item << Semantics.new(:radio)
-        item[Interactive].state.on(:click) { |event| event.defer { selected.set(value); nil } }
+        item << Bind.compute(Checked) { node[Choice]?.try(&.value) == index }
+        item[Interactive].state.on(:click) { |event| event.defer { node << Choice.new(index); nil } }
         node << item
       end
       node
     end
 
-    def self.tabs(labels : Indexable(Label), pages : Indexable(Entity), selected : Signals::State(Int32),
-                  *, style : Style = Style.new) : Entity
+    # Tabs whose `Choice` is the shown page's index (*selected* initially).
+    def self.tabs(labels : Indexable(Label), pages : Indexable(Entity), *, selected : Int32 = 0,
+                  style : Style = Style.new) : Entity
       raise ArgumentError.new("Expected matching tab labels and content") unless labels.size == pages.size && !labels.empty?
       wrapper = panel(style)
+      wrapper << Choice.new(selected)
       row = panel(Style.new(layout: Layout::Style.new(direction: :row)))
       wrapper << row
       labels.each_with_index do |label, index|
         tab = button(label, control_style)
-        tab << Selected.new(Signals::Computed(Bool).new { selected.get == index })
+        tab << Selected.new
         tab << Semantics.new(:tab)
-        tab[Interactive].state.on(:click) { |event| event.defer { selected.set(index); nil } }
+        tab << Bind.compute(Checked) { wrapper[Choice]?.try(&.value) == index }
+        tab[Interactive].state.on(:click) { |event| event.defer { wrapper << Choice.new(index); nil } }
         row << tab
       end
-      scope = Scope.new
-      wrapper << Retained.new(scope)
-      pages.each { |page| wrapper << page }
-      scope.bind(selected) do |index|
-        pages.each_with_index { |page, i| page << page[Style].with_display(i == index) }
+      pages.each_with_index do |page, index|
+        UI.bind(page, Bind.compute(Shown) { wrapper[Choice]?.try(&.value) == index })
+        wrapper << page
       end
       wrapper
     end
 
-    def self.collapsible(label : Label, content : Entity, open : Signals::State(Bool),
-                         *, style : Style = Style.new) : Entity
+    # A checkbox heading that shows *content* while checked (*open* initially).
+    def self.collapsible(label : Label, content : Entity, *, open : Bool = false, style : Style = Style.new) : Entity
       wrapper = panel(style)
-      wrapper << checkbox(open, label)
+      toggle = checkbox(label, checked: open)
+      wrapper << toggle
+      UI.bind(content, Bind.compute(Shown) { toggle[Checked]?.try(&.value) || false })
       wrapper << content
-      scope = Scope.new
-      wrapper << Retained.new(scope)
-      scope.bind(open) { |show| content << content[Style].with_display(show) }
       wrapper
     end
 
-    private def self.toggle(state, label, style, switch) : Entity
+    private def self.toggle(checked, label, style, switch) : Entity
       node = button(label, style)
-      node << Selected.new(state, switch)
+      node << Selected.new(switch)
+      node << Checked.new(checked)
       node << Semantics.new(switch ? Role::Switch : Role::Checkbox)
-      node[Interactive].state.on(:click) { |event| event.defer { state.set(!state.get); nil } }
+      node[Interactive].state.on(:click) do |event|
+        event.defer { node << Checked.new(!(node[Checked]?.try(&.value) || false)); nil }
+      end
       node
     end
 

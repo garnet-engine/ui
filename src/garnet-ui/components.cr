@@ -240,13 +240,12 @@ module Garnet::UI
       entity
     end
 
-    # Bind a formatted string to the caption for the lifetime of the owning scope.
-    def self.label(scope : Scope, text : Signals::Readable(String), family : Text::FontFamily,
-                   size : Number = 18, color : Garnet::Color = Garnet::Color::WHITE,
-                   style : Style = Style.new(clip: true)) : Entity
-      entity = panel(style)
-      entity << Semantics.new(:text)
-      scope.bind(text) { |value| entity << Caption.new(Label.new(value, family, size, color)) }
+    # A label showing the block's string, recomputed each layout (or only
+    # when *revision* changes) through a `Bind` on its `LabelText`.
+    def self.label(family : Text::FontFamily, size : Number = 18, color : Garnet::Color = Garnet::Color::WHITE,
+                   style : Style = Style.new(clip: true), revision : Proc(UInt64)? = nil, &text : -> String) : Entity
+      entity = label(Label.new(text.call, family, size, color), style)
+      entity << Bind.text(revision, &text)
       entity
     end
 
