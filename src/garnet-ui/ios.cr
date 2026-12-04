@@ -30,7 +30,7 @@ module Garnet::UI
 
       @entities.clear
       frame.accessibility.each do |node|
-        id = node.entity.object_id
+        id = node.entity.id
         @entities[id] = node.entity
         role = case node.role
                when .text?                                                      then 1
