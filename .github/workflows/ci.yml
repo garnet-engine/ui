@@ -35,7 +35,7 @@ jobs:
         run: shards install
 
       - name: Run specs
-        run: CRYSTAL_PATH="src:$(crystal env CRYSTAL_PATH)" crystal spec
+        run: crystal spec
 
   windows:
     # vcpkg is preinstalled on the runner; its binary cache is kept between runs.
@@ -80,4 +80,4 @@ jobs:
         run: shards install
 
       - name: Run specs
-        run: CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" crystal spec
+        run: crystal spec

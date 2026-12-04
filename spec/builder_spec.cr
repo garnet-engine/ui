@@ -35,9 +35,9 @@ private def build_family
 end
 
 # A template: a plain method that takes the builder.
-private def build_row(ui : BuildUI::Builder, item : BuildUI::ListItem(BuildItem)) : Garnet::Entity
-  ui.row(gap: 4, test_id: "row:#{item.value.id}") do
-    ui.label { item.value.name }
+private def build_row(gui : BuildUI::Builder, item : BuildUI::ListItem(BuildItem)) : Garnet::Entity
+  gui.row(gap: 4, test_id: "row:#{item.value.id}") do
+    gui.label { item.value.name }
   end
 end
 
@@ -53,14 +53,14 @@ describe BuildUI::Builder do
     world.adopt(root)
     worlds = [] of Garnet::World?
 
-    returned = BuildUI.build(root, family, text_size: 16) do |ui|
-      title = ui.label("Settings", size: 20, name: "title")
+    returned = BuildUI.build(root, family, text_size: 16) do |gui|
+      title = gui.label("Settings", size: 20, name: "title")
       # Entities exist (and are in the World) before the build ends.
-      ui.parent.should be(root)
+      gui.parent.should be(root)
       worlds << title.world
-      ui.row(gap: 6, padding: 8, align: :center) do
-        ui.button("Save", BuildDanger.new, box: BuildUI::BoxStyle.new(fill: :accent), height: 30)
-        ui.spacer
+      gui.row(gap: 6, padding: 8, align: :center) do
+        gui.button("Save", BuildDanger.new, box: BuildUI::BoxStyle.new(fill: :accent), height: 30)
+        gui.spacer
       end
     end
 
@@ -91,9 +91,9 @@ describe BuildUI::Builder do
     player = world.spawn(BuildSettings.new(music: false, volume: 0.25_f32))
     root = BuildUI::Widgets.panel
     world.adopt(root)
-    BuildUI.build(root, family) do |ui|
-      ui.checkbox("Music", bind: BuildUI.field(player, BuildSettings, music?))
-      ui.slider(bind: BuildUI.field(player, BuildSettings, volume))
+    BuildUI.build(root, family) do |gui|
+      gui.checkbox("Music", bind: BuildUI.field(player, BuildSettings, music?))
+      gui.slider(bind: BuildUI.field(player, BuildSettings, volume))
     end
     music, volume = root.children.to_a
 
@@ -112,8 +112,8 @@ describe BuildUI::Builder do
     family = build_family
     bag = BuildBag.new
     bag.items = [BuildItem.new(1, "Sword"), BuildItem.new(2, "Shield")]
-    list = BuildUI.build(family) do |ui|
-      ui.list_of(-> { bag.items }, key: ->(item : BuildItem) { item.id }, revision: -> { bag.revision }, gap: 2) do |item, builder|
+    list = BuildUI.build(family) do |gui|
+      gui.list_of(-> { bag.items }, key: ->(item : BuildItem) { item.id }, revision: -> { bag.revision }, gap: 2) do |item, builder|
         build_row(builder, item)
       end
     end
@@ -134,9 +134,9 @@ describe BuildUI::Builder do
   it "spawns and despawns a shown branch" do
     family = build_family
     open = false
-    panel = BuildUI.build(family) do |ui|
-      ui.column do
-        ui.show(-> { open }, &.label("Details"))
+    panel = BuildUI.build(family) do |gui|
+      gui.column do
+        gui.show(-> { open }, &.label("Details"))
       end
     end
     driver = BuildUI::TestDriver.new(panel, 200, 200)
@@ -155,9 +155,9 @@ describe BuildUI::Builder do
   it "wires click handlers and finds elements by test id" do
     family = build_family
     clicks = 0
-    panel = BuildUI.build(family) do |ui|
-      ui.column(width: 200, height: 100) do
-        ui.button("Go", test_id: "go", height: 30) { |_event| clicks += 1 }
+    panel = BuildUI.build(family) do |gui|
+      gui.column(width: 200, height: 100) do
+        gui.button("Go", test_id: "go", height: 30) { |_event| clicks += 1 }
       end
     end
     driver = BuildUI::TestDriver.new(panel, 200, 100)
@@ -168,9 +168,9 @@ describe BuildUI::Builder do
 
   it "refuses a template that builds more than one element" do
     expect_raises(ArgumentError, /exactly one element/) do
-      BuildUI.build do |ui|
-        ui.panel
-        ui.panel
+      BuildUI.build do |gui|
+        gui.panel
+        gui.panel
       end
     end
   end
