@@ -12,6 +12,19 @@ module Garnet::UI
     ContextMenu
     Focus
     Blur
+    # Sent to the element a drag starts from (see `Draggable`).
+    DragStart
+    # Sent to a `Droppable` as a drag it accepts comes over it, moves over
+    # it, and leaves it.
+    DragEnter
+    DragOver
+    DragLeave
+    # Sent to the `Droppable` a drag is released over, or that files from
+    # the OS are dropped on (`Router#drop_files`).
+    Drop
+    # Sent to the drag's source when it ends; `Event#dropped?` says whether
+    # it was dropped on a target.
+    DragEnd
   end
   enum CursorShape
     Arrow
@@ -95,13 +108,18 @@ module Garnet::UI
     getter? stopped = false
     getter? immediate_stopped = false
     getter? default_prevented = false
+    # What a drag event carries (see `Draggable` and `Droppable`).
+    getter payload : DragPayload?
+    # For `DragEnd`: whether the drag was dropped on a target.
+    getter? dropped = false
     @active = true
 
     def initialize(@kind, @target, @x, @y, @deferred : Array(Proc(Nil)), @pointer_id = nil,
                    @local_position = nil, @target_width = 0_f32, @world : World? = nil,
                    @pointer : Garnet::Input::PointerInfo = Garnet::Input::PointerInfo::MOUSE,
                    @modifiers : Garnet::Input::Modifiers = Garnet::Input::Modifiers::None,
-                   @button : Garnet::Input::MouseButton = Garnet::Input::MouseButton::Left)
+                   @button : Garnet::Input::MouseButton = Garnet::Input::MouseButton::Left,
+                   @payload : DragPayload? = nil, @dropped : Bool = false)
       @current_target = target
     end
 
@@ -339,6 +357,14 @@ module Garnet::UI
     @closed = false
     @dispatching = false
     @deferred = [] of Proc(Nil)
+    # A press on a `Draggable` that may turn into a drag: where it began.
+    @drag_origin : Tuple(Float32, Float32)?
+    # The drag in progress, and the drop target region under it.
+    @drag : DragSession?
+    @drop_region : Region?
+
+    # How far, in layout units, a press on a `Draggable` must move to start a drag.
+    DRAG_THRESHOLD = 4_f32
 
     # The world that handlers reach through `Event#world`. `UI::Plugin` sets it.
     property world : World? = nil
@@ -351,8 +377,17 @@ module Garnet::UI
     def initialize(@on_error : Proc(Exception, Nil)? = nil)
     end
 
+    # The drag in progress, if any (see `Draggable`): hosts draw its label
+    # beside the pointer, and a target can read where it is.
+    def drag : DragSession?
+      @drag
+    end
+
     # Resolves the active drag or hover cursor hint, defaulting to `CursorShape::Arrow`.
     def cursor : CursorShape
+      if drag = @drag
+        return drag.target ? CursorShape::Hand : CursorShape::Forbidden
+      end
       if pressed = @pressed
         pressed.path.reverse_each do |entity|
           if shape = entity[CursorHint]?.try(&.drag)
@@ -505,6 +540,11 @@ module Garnet::UI
         @pointer_known = true
         prune
         update_hover
+        start_drag if @drag_origin && !@drag
+        if @drag
+          update_drag
+          next
+        end
         if target = @pressed || (@captures.empty? ? @frame.try(&.hit(x, y)) : nil)
           emit(EventKind::PointerMove, target)
           if @pressed && valid?(target) && (point = target.local(x, y))
@@ -540,8 +580,10 @@ module Garnet::UI
           @pressed.try { |old| old.interaction.not_nil!.pressed = false }
           @pressed = target
           target.interaction.not_nil!.pressed = true
+          @drag_origin = target.path.any?(&.[Draggable]?) ? {@x, @y} : nil
           event = emit(EventKind::PointerDown, target)
           if event.default_prevented?
+            @drag_origin = nil
             target.interaction.not_nil!.pressed = false
             @pressed = nil
           elsif valid?(target) && target.interaction.not_nil!.focusable?
@@ -594,6 +636,11 @@ module Garnet::UI
       return secondary_up(button) unless button.left?
       process do
         prune
+        @drag_origin = nil
+        if @drag
+          finish_drag(true)
+          next
+        end
         pressed = @pressed
         @pressed = nil
         pressed.try { |region| region.interaction.not_nil!.pressed = false }
@@ -879,7 +926,7 @@ module Garnet::UI
         elsif dismiss = @frame.try(&.dismissible).try { |region| region.entity[Dismissible]? }
           @deferred << -> { dismiss.dismiss }
           handled = true
-        elsif @pressed || !@captures.empty?
+        elsif @drag || @pressed || !@captures.empty?
           cancel_pressed
           handled = true
         end
@@ -998,6 +1045,8 @@ module Garnet::UI
     end
 
     private def cancel_pressed : Nil
+      @drag_origin = nil
+      finish_drag(false) if @drag
       pressed, @pressed = @pressed, nil
       if pressed
         pressed.interaction.try(&.pressed = false)
@@ -1076,6 +1125,105 @@ module Garnet::UI
       end
     end
 
+    # Drops files from the OS (paths) on the `Droppable` under the pointer
+    # that accepts `DragPayload::FILES`, sending it `Drop`. Returns whether
+    # one took them. Hosts call it from their window's drop callback, after
+    # moving the pointer to where the files were dropped.
+    def drop_files(paths : Enumerable(String)) : Bool
+      list = paths.to_a
+      return false if list.empty?
+      payload = DragPayload.new(DragPayload::FILES, list, list.size == 1 ? File.basename(list[0]) : "#{list.size} files")
+      handled = false
+      process do
+        prune
+        if @pointer_known && (target = drop_region(payload))
+          emit(EventKind::Drop, target, payload: payload)
+          handled = true
+        end
+      end
+      handled
+    end
+
+    # Starts a drag once a press on a `Draggable` moved far enough.
+    private def start_drag : Nil
+      origin = @drag_origin || return
+      pressed = @pressed
+      unless pressed && valid?(pressed)
+        @drag_origin = nil
+        return
+      end
+      return if (@x - origin[0]).abs < DRAG_THRESHOLD && (@y - origin[1]).abs < DRAG_THRESHOLD
+      @drag_origin = nil
+      source = pressed.path.reverse.find(&.[Draggable]?) || return
+      payload = source[Draggable].payload.call || return
+      pressed.interaction.try(&.pressed = false)
+      @pressed = nil
+      emit(EventKind::PointerCancel, pressed)
+      @drag = DragSession.new(payload, source, @x, @y)
+      source_region(source).try { |region| emit(EventKind::DragStart, region, payload: payload) }
+    end
+
+    # Follows the pointer during a drag: enter, over and leave.
+    private def update_drag : Nil
+      drag = @drag || return
+      drag.move(@x, @y)
+      target = drop_region(drag.payload)
+      previous = @drop_region
+      unless target.try(&.entity).same?(previous.try(&.entity))
+        if previous
+          previous.entity.delete(DragOver) unless previous.entity.dead?
+          emit(EventKind::DragLeave, previous, false, payload: drag.payload) if valid?(previous)
+        end
+        @drop_region = target
+        drag.target = target.try(&.entity)
+        if target
+          target.entity << DragOver.new
+          emit(EventKind::DragEnter, target, false, payload: drag.payload)
+        end
+      end
+      emit(EventKind::DragOver, target, false, payload: drag.payload) if target && valid?(target)
+    end
+
+    # Ends the drag, dropping it on the target under the pointer when *drop*.
+    private def finish_drag(drop : Bool) : Nil
+      drag = @drag || return
+      @drag = nil
+      target = @drop_region
+      @drop_region = nil
+      dropped = false
+      if target
+        target.entity.delete(DragOver) unless target.entity.dead?
+        if valid?(target)
+          if drop
+            emit(EventKind::Drop, target, payload: drag.payload)
+            dropped = true
+          else
+            emit(EventKind::DragLeave, target, false, payload: drag.payload)
+          end
+        end
+      end
+      source_region(drag.source).try do |region|
+        emit(EventKind::DragEnd, region, false, payload: drag.payload, dropped: dropped)
+      end
+    end
+
+    # The nearest `Droppable` accepting *payload* along what the pointer is over.
+    private def drop_region(payload : DragPayload) : Region?
+      frame = @frame || return
+      hit = frame.hit(@x, @y) || return
+      hit.path.reverse_each do |entity|
+        next unless entity[Droppable]?.try(&.accepts?(payload))
+        region = frame.entries.find { |entry| entry.entity.same?(entity) && frame.valid?(entry) }
+        return region if region
+      end
+      nil
+    end
+
+    private def source_region(entity : Entity) : Region?
+      frame = @frame || return
+      frame.entries.find { |entry| entry.entity.same?(entity) && frame.valid?(entry) }
+    end
+
     private def update_hover
       frame = @frame
       return unless frame
@@ -1098,8 +1246,10 @@ module Garnet::UI
     end
 
     private def emit(kind : EventKind, region : Region, bubble = true, pointer_id : UInt64? = @touch_id, pointer_position = true,
-                     button : Garnet::Input::MouseButton = Garnet::Input::MouseButton::Left) : Event
-      event = Event.new(kind, region.entity, @x, @y, @deferred, pointer_id, pointer_position ? region.local(@x, @y) : nil, region.width, @world, @pointer, @modifiers, button)
+                     button : Garnet::Input::MouseButton = Garnet::Input::MouseButton::Left,
+                     payload : DragPayload? = nil, dropped : Bool = false) : Event
+      event = Event.new(kind, region.entity, @x, @y, @deferred, pointer_id, pointer_position ? region.local(@x, @y) : nil,
+        region.width, @world, @pointer, @modifiers, button, payload, dropped)
       begin
         # Snapshot all listeners before invoking any; additions wait for next event.
         listeners = region.path.map { |entity| {entity, entity[Interactive]?.try(&.state.listeners) || [] of Subscription} }

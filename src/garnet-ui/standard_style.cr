@@ -11,7 +11,9 @@ module Garnet::UI
   # | `DockRegion`, `TabBar`, `Tab`, `UnderlinedTab`, `DropTarget`, `DockToggle`, `DockCollapse`, `DockGuide` | docks |
   #
   # Widgets also set `Current` (an active tab) and `DropTarget` (a tab a
-  # dragged panel would stack onto).
+  # dragged panel would stack onto), and the router sets `DragOver` on the
+  # `Droppable` a drag is over, which the standard look rings in the primary
+  # color.
   {% for name in %w[Popover MenuItem SelectTrigger Tooltip Toast Dialog TableHeader TableCell Progress Pill KeyCap Avatar
                    Skeleton Link SplitHandle DockRegion TabBar Tab UnderlinedTab DropTarget DockToggle DockCollapse DockGuide] %}
     struct {{ name.id }} < Garnet::Component
@@ -59,6 +61,7 @@ module Garnet::UI
         rule(".DockGuide", &.box(fill: guide, border: Border.new(2_f32, primary)))
         rule(":changed", &.glow(ring, width: 2, tint: 0.22, radius: 4, fades_with: Changed.name))
         rule(":badged", &.dot(primary, radius: 3.5))
+        rule(":drag_over", &.glow(primary, width: 2, tint: 0.3, radius: 4))
       end
     end
 

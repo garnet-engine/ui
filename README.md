@@ -173,6 +173,36 @@ shared quad with draw-local size transforms; changing paint or rectangle size
 does not allocate new mesh streams. Scene placement and hit-test regions still
 come from the current layout frame.
 
+## Drag and drop
+
+Drags are routed like every other pointer event, so they cross docked
+panels, split panes and mode views alike: whatever one `Router` presents.
+
+* `Draggable.new(-> { payload })` makes an element a drag source. A press
+  that moves more than `Router::DRAG_THRESHOLD` points starts a drag with
+  the `DragPayload` the proc returns then (nil: none). A payload has a
+  `kind` (`"assets"`, `"folder"`, …), `items` (GUIDs, paths) and a `label`.
+  The press is cancelled (`PointerCancel`), so the source doesn't click.
+* `Droppable.new(kinds, accepts)` makes an interactive element a drop
+  target for those payload kinds; the optional proc refines the choice.
+  The nearest accepting ancestor of what the pointer is over gets
+  `DragEnter`, `DragOver` on each move, `DragLeave`, and `Drop` on
+  release, each with `Event#payload`; it carries the `DragOver` marker
+  (`:drag_over` in stylesheets) meanwhile. The source gets `DragStart`
+  and `DragEnd` (`Event#dropped?`). Escape or losing focus cancels.
+* `Router#drag` is the `DragSession` in progress (payload, source,
+  position and target), for hosts that draw a label by the pointer.
+  `Router#cursor` shows `Hand` over a target and `Forbidden` elsewhere.
+* `Router#drop_files(paths)` drops files from the OS on the `Droppable`
+  under the pointer that accepts `DragPayload::FILES`; `UI::GLFWInput`
+  calls it from GLFW's drop callback.
+
+```crystal
+tile << UI::Draggable.new(-> { UI::DragPayload.new("assets", [guid], name).as(UI::DragPayload?) })
+folder << UI::Droppable.new(["assets", UI::DragPayload::FILES])
+folder[UI::Interactive].state.on(:drop) { |event| event.defer { receive(event.payload) } }
+```
+
 ## Run and validation
 
 From the workspace root:
