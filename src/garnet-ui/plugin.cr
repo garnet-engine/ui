@@ -129,23 +129,25 @@ module Garnet::UI
         false
       in Input::MouseButtonEvent
         over = over_ui?(event.x, event.y)
-        case event.button
-        when .left?
+        if event.button.left?
           @router.move(event.x, event.y, event.pointer)
           if event.transition.press?
-            @router.down
+            @router.down(button: event.button)
             over
           else
-            @router.up
+            @router.up(button: event.button)
             false
           end
-        when .right?
-          return false unless over && event.transition.press?
-          @router.move(event.x, event.y)
-          @router.context_menu
+        elsif event.transition.press?
+          # Another button presses only what is under it, so a press over
+          # the game stays the game's.
+          return false unless over
+          @router.move(event.x, event.y, event.pointer)
+          @router.down(button: event.button)
           true
         else
-          over
+          @router.up(button: event.button)
+          false
         end
       in Input::ScrollEvent
         @router.wheel(event.x, event.y, -event.dy * @line_height) != 0

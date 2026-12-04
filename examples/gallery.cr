@@ -16,13 +16,9 @@ root = UI::Widgets.panel(UI::Style.new(layout: L::Style.new(padding: 18_f32, gap
 root << UI::BoxStyle.new(fill: :background)
 view = UI::Root.new(root)
 router = UI::Router.new
-toolbar = UI::Widgets.toolbar
-root << toolbar
-heading = UI::Widgets.label(UI::Label.new("Garnet UI", family, 25_f32), UI::Style.new(layout: L::Style.new(grow: 1_f32)))
-heading << UI::Foreground.new(:foreground)
-toolbar << heading
 
-button_style = UI::Style.new(layout: L::Style.new(height: L::Length.points(34_f32), padding: 6_f32))
+# Overlays attach to the root, so they come first; the builder then spawns
+# the visible tree under the root in reading order.
 dialog = UI::Widgets.dialog(root, 340_f32, 115_f32, label: "Confirmation")
 commands = [
   UI::MenuAction.new(title.call("Use dark theme"), -> { view.theme = UI::Theme.dark; nil }),
@@ -30,57 +26,54 @@ commands = [
   UI::MenuAction.new(title.call("Show confirmation"), -> { dialog << UI::Shown.new(true); nil }),
 ]
 palette = UI::Widgets.command_palette(root, commands, family)
-{ {"Commands", palette}, {"Dialog", dialog} }.each do |text, target|
-  action = UI::Widgets.button(title.call(text), button_style)
-  action << UI::Foreground.new(:foreground)
-  action << UI::BoxStyle.new(fill: :accent, radius: 6_f32)
-  action[UI::Interactive].state.on(:click) { |event| event.defer { target << UI::Shown.new(true); nil } }
-  toolbar << action
-end
 
-message = UI::Widgets.label(title.call("Save these settings?"))
-message << UI::Foreground.new(:foreground)
-dialog << message
-confirm = UI::Widgets.button(title.call("Save"), button_style)
-confirm << UI::Foreground.new(:foreground)
-confirm[UI::Interactive].state.on(:click) do |event|
-  event.defer do
-    dialog << UI::Shown.new(false)
-    UI::Widgets.toast(root, title.call("Settings saved"))
-    nil
+# A template: a toolbar action that opens *target*.
+def open_button(ui : UI::Builder, text : String, target : Garnet::Entity) : Garnet::Entity
+  ui.button(text, foreground: :foreground, box: UI::BoxStyle.new(fill: :accent, radius: 6_f32), height: 34, padding: 6) do |event|
+    event.defer { target << UI::Shown.new(true); nil }
   end
 end
-dialog << confirm
 
-controls = UI::Widgets.scroll_view(L::Style.new(grow: 1_f32, gap: 6_f32, padding: 12_f32))
-controls << UI::Widgets.checkbox(title.call("Enable hints"))
-controls << UI::Widgets.switch(title.call("Sound"), checked: true)
-volume = UI::Widgets.slider(0.6_f32)
-controls << volume
-# The progress bar follows the slider's `Amount` through a field binding.
-meter = UI::Widgets.progress(0.6_f32, label: "Volume")
-meter << UI::Bind.value(UI::Amount, UI.field(volume, UI::Amount, value))
-controls << meter
-controls << UI::Widgets.number_input(3_f32, family, minimum: 0_f32, maximum: 10_f32)
-controls << UI::Widgets.text_field(UI::TextField.new("", family))
-mode = UI::Widgets.select(root, [title.call("Windowed"), title.call("Fullscreen")])
-controls << mode
-UI::Widgets.tooltip(root, mode, title.call("Choose display mode"), width: 200_f32)
-controls << UI::Widgets.radio_group([title.call("Fast"), title.call("Fine")], selected: 1)
-controls << UI::Widgets.toggle_group([title.call("Music"), title.call("Voice")], selected: [0])
-controls << UI::Widgets.accordion(
-  [title.call("Advanced"), title.call("About")],
-  [UI::Widgets.label(title.call("Input settings")), UI::Widgets.label(title.call("Garnet’s retained flex layout"))]
-)
+UI.build(dialog, family, text_size: 16) do |ui|
+  ui.label("Save these settings?", foreground: :foreground)
+  ui.button("Save", foreground: :foreground, height: 34, padding: 6) do |event|
+    event.defer do
+      dialog << UI::Shown.new(false)
+      UI::Widgets.toast(root, title.call("Settings saved"))
+      nil
+    end
+  end
+end
 
-table = UI::Widgets.panel(UI::Style.new(layout: L::Style.new(grow: 1_f32, padding: 12_f32)))
+controls = UI.build(family, text_size: 16) do |ui|
+  ui.scroll(grow: 1, gap: 6, padding: 12) do
+    ui.checkbox("Enable hints")
+    ui.switch("Sound", checked: true)
+    volume = ui.slider(0.6)
+    # The progress bar follows the slider's `Amount` through a field binding.
+    ui.add(UI::Widgets.progress(0.6_f32, label: "Volume"), bind: UI::Bind.value(UI::Amount, UI.field(volume, UI::Amount, value)))
+    ui.add(UI::Widgets.number_input(3_f32, family, minimum: 0_f32, maximum: 10_f32))
+    ui.text_field
+    mode = ui.add(UI::Widgets.select(root, [title.call("Windowed"), title.call("Fullscreen")]))
+    UI::Widgets.tooltip(root, mode, title.call("Choose display mode"), width: 200_f32)
+    ui.add(UI::Widgets.radio_group([title.call("Fast"), title.call("Fine")], selected: 1))
+    ui.add(UI::Widgets.toggle_group([title.call("Music"), title.call("Voice")], selected: [0]))
+    ui.add(UI::Widgets.accordion(
+      [title.call("Advanced"), title.call("About")],
+      [UI::Widgets.label(title.call("Input settings")), UI::Widgets.label(title.call("Garnet’s retained flex layout"))]
+    ))
+  end
+end
+
 columns = [
   UI::TableColumn(Tuple(String, Int32)).new("Asset", ->(row : Tuple(String, Int32)) { row[0] }),
   UI::TableColumn(Tuple(String, Int32)).new("Size", ->(row : Tuple(String, Int32)) { "#{row[1]} KB" },
     ->(a : Tuple(String, Int32), b : Tuple(String, Int32)) { a[1] <=> b[1] }),
 ]
 rows = Array.new(250) { |i| {"Material #{i.to_s.rjust(3, '0')}", (i * 13 % 173) + 5} }
-table << UI::Widgets.data_table(rows, columns, family, height: 350_f32)
+table = UI.build(family) do |ui|
+  ui.panel(grow: 1, padding: 12) { ui.add(UI::Widgets.data_table(rows, columns, family, height: 350_f32)) }
+end
 
 tree = UI::Widgets.tree([
   UI::TreeItem.new(:project, title.call("Project"), [
@@ -94,9 +87,17 @@ dock = UI::DockLayout.new([
   UI::DockPanel.new(:table, title.call("Assets"), table),
   UI::DockPanel.new(:tree, title.call("Hierarchy"), tree),
 ])
-root << dock.entity
 dock.dock(:table, :controls, :right)
-root << UI::Widgets.status_bar(title.call("Drag a tab to dock it. Resize with the divider."))
+
+UI.build(root, family, text_size: 16) do |ui|
+  ui.add(UI::Widgets.toolbar) do
+    ui.label("Garnet UI", size: 25, foreground: :foreground, grow: 1)
+    open_button(ui, "Commands", palette)
+    open_button(ui, "Dialog", dialog)
+  end
+  ui.add(dock.entity)
+  ui.add(UI::Widgets.status_bar(title.call("Drag a tab to dock it. Resize with the divider.")))
+end
 
 smoke = ENV["GARNET_UI_GALLERY_SMOKE"]? == "1"
 frames = 0
