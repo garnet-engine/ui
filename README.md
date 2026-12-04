@@ -125,7 +125,31 @@ listeners on the current target; `stop_immediate_propagation` also stops them.
 structural edits are allowed but invalidate pending routes immediately.
 
 There is one primary pointer. Down implicitly captures its owner until up or
-cancellation; releasing elsewhere does not click. Hover state follows the
+cancellation; releasing elsewhere does not click.
+
+Every mouse button is routed. `down(button: :right)` and `up(button: :right)`
+(the adapters pass the button) send the other buttons' presses to the target
+under the pointer, which captures that button's moves, release and cancel
+until it is let go. `Event#button` says which button an event is about.
+Listeners get other buttons' pointer events only when they ask, so existing
+handlers stay primary-only: `on(:pointer_down, button: :middle)` takes one
+button and `button: nil` every button. Other buttons don't press, focus or
+click. A right press also opens a context menu (`ContextMenu`) unless a
+pointer-down listener calls `prevent_default`, as a right-drag camera does;
+the drag keeps its capture either way. `blur` and Escape cancel held buttons
+with `PointerCancel`. With `Event#shift?`, `#primary?` and the other modifier
+tests, a canvas needs no host mouse callbacks:
+
+```crystal
+state = view[UI::Interactive].state
+state.on(:pointer_down, button: nil) do |event|
+  event.prevent_default if event.button.right? # no context menu on a right-drag
+  camera.begin_drag(event.button, event.local_position, pan: event.button.middle? || event.shift?)
+end
+state.on(:pointer_move, button: nil) { |event| camera.drag(event.local_position) }
+state.on(:pointer_up, button: nil) { |_event| camera.end_drag }
+state.on(:pointer_cancel, button: nil) { |_event| camera.end_drag }
+``` Hover state follows the
 actual hit path while captured moves/up still route to the pressed owner.
 `tab(reverse: true)` cycles focus through eligible entries in paint order;
 `activate` invokes the same click action. The menu maps Tab/Shift-Tab and
@@ -386,6 +410,65 @@ installs in `PrepareRender`, before layout:
 `Root` itself installs `UI::Systems.new(root)` on the tree's world and
 calls `world.frame(seconds)` before `root.layout`. `Changed` is removed by
 `Garnet::Expiry` (`garnet-ecs/gameplay`), so it shares the world's clocks.
+
+## Building UI
+
+`UI.build` spawns elements as Crystal code runs. Each call creates an entity
+with its components at once and attaches it under the element being built;
+a block builds that element's children, so nesting follows the hierarchy.
+Nothing is deferred and there is no tree to diff: the calls return the
+entities themselves.
+
+```crystal
+UI.build(panel, family, text_size: 15) do |ui|
+  ui.row(gap: 8, padding: 12, align: :center) do
+    ui.label("Volume", foreground: :muted)
+    ui.slider(bind: UI.field(player, Settings, volume))   # Amount <-> Settings#volume
+    ui.checkbox("Music", bind: UI.field(player, Settings, music?))
+    ui.spacer
+    ui.button("Reset", Danger.new, box: UI::BoxStyle.new(fill: :accent)) do |event|
+      event.defer { player << Settings.new }
+    end
+  end
+  ui.label(revision: -> { game.revision }) { "Score #{game.score}" }
+  ui.list_of(-> { bag.items }, key: ->(item : Item) { item.id }, revision: -> { bag.revision }, gap: 4) do |item, inner|
+    item_row(inner, item)                                  # a template
+  end
+  ui.show(-> { selection.any? }) { |inner| details(inner) }
+end
+```
+
+Templates are plain methods that take the builder and return what they built:
+
+```crystal
+def item_row(ui : UI::Builder, item : UI::ListItem(Item)) : Garnet::Entity
+  ui.row(gap: 4, test_id: "item-#{item.value.id}") do
+    ui.label { item.value.name }
+  end
+end
+```
+
+Every element method takes the same options:
+
+* layout keywords (`width`, `height`, `grow`, `shrink`, `basis`, `gap`,
+  `padding`, `margin`, `direction`, `align`, `justify`, `wrap`, …, as
+  `Layout::Style.new` takes them; `align: :center` works) build the
+  element's layout, keeping the rest of its `Style`;
+* `style:` replaces the whole `Style`; `box:` adds a `BoxStyle`,
+  `foreground:` a `Foreground`, `name:` a `Garnet::Name`, `test_id:` a
+  test id on its `Semantics`, and `bind:` a `Bind` (beside any the widget has);
+* other components go positionally (`ui.button("Delete", Danger.new)`).
+
+`panel`, `row`, `column`, `scroll`, `spacer`, `label` (static, or computed
+from a block), `button`, `checkbox`, `switch`, `slider` (with a
+`Target` to bind their value component both ways), `text_field`,
+`list_of` (`ListOf`) and `show` (`Show`) cover the common elements; `add`
+attaches any other widget, such as one from `Widgets`, with the same
+options, and `apply` sets options on an element without attaching it.
+`on(entity, :click) { ... }` adds a listener. `UI.build(family) { |ui| ... }`
+builds one detached element (a dock panel, a split pane side, a `Root`),
+and `list_of` and `show` templates build exactly one element each.
+[Field Pack](examples/field_pack/view.cr) and the gallery are built this way.
 
 ## Reactivity: entities, components and bindings
 

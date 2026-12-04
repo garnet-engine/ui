@@ -81,7 +81,9 @@ Naming/AccessorMethodName:
   Excluded:
   - src/garnet-ui/controls.cr
 
+# `ui` names the `UI::Builder` a build block receives (`UI.build { |ui| ... }`).
 Naming/BlockParameterName:
+  AllowedNames: [a, b, e, i, j, k, v, x, y, k1, k2, v1, v2, db, ex, id, io, ip, op, tx, wg, ws, ui]
   Excluded:
   - examples/menu.cr
   - spec/plugin_gaps_spec.cr
@@ -136,3 +138,4 @@ Style/VerboseBlock:
   - src/garnet-ui/input.cr
   - src/garnet-ui/root.cr
   - src/garnet-ui/styling.cr
+

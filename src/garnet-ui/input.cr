@@ -78,6 +78,12 @@ module Garnet::UI
 
     getter kind : EventKind, target : Entity, x : Float32, y : Float32
     getter pointer_id : UInt64?
+    # The mouse button a pointer event is about: the one pressed or
+    # released, or for a move or cancel, the held button whose capture
+    # routed it (`Left`, the primary button, for plain movement). Listeners
+    # get pointer events of other buttons only when they ask (see
+    # `Interaction#on`).
+    getter button : Garnet::Input::MouseButton
     # The pointing device behind this event, as of the latest pointer input.
     getter pointer : Garnet::Input::PointerInfo
     # The keyboard modifiers held when the event was routed (`Router#modifiers`).
@@ -94,8 +100,14 @@ module Garnet::UI
     def initialize(@kind, @target, @x, @y, @deferred : Array(Proc(Nil)), @pointer_id = nil,
                    @local_position = nil, @target_width = 0_f32, @world : World? = nil,
                    @pointer : Garnet::Input::PointerInfo = Garnet::Input::PointerInfo::MOUSE,
-                   @modifiers : Garnet::Input::Modifiers = Garnet::Input::Modifiers::None)
+                   @modifiers : Garnet::Input::Modifiers = Garnet::Input::Modifiers::None,
+                   @button : Garnet::Input::MouseButton = Garnet::Input::MouseButton::Left)
       @current_target = target
+    end
+
+    # Whether the event is about the primary (left) mouse button.
+    def primary_button? : Bool
+      @button.left?
     end
 
     # Pressure from 0 to 1 (a mouse reads 1 while its button is held).
@@ -168,9 +180,24 @@ module Garnet::UI
   class Subscription
     getter kind : EventKind
     getter? capture : Bool
+    # The mouse button whose pointer events reach the listener; nil for every button.
+    getter button : Garnet::Input::MouseButton?
     @callback : Proc(Event, Nil)?
 
-    def initialize(@kind, @capture, @callback)
+    def initialize(@kind, @capture, @callback, @button : Garnet::Input::MouseButton? = Garnet::Input::MouseButton::Left)
+    end
+
+    # Whether *event* is one this listener takes: its kind and, for pointer
+    # down, up, move and cancel, its button.
+    def accepts?(event : Event) : Bool
+      return false unless event.kind == @kind
+      case @kind
+      when .pointer_down?, .pointer_up?, .pointer_move?, .pointer_cancel?
+        button = @button
+        button.nil? || button == event.button
+      else
+        true
+      end
     end
 
     # Reports whether a callback is still attached.
@@ -234,9 +261,18 @@ module Garnet::UI
     #
     # With *capture*, the listener participates in the capture phase. The default
     # participates at the target or during bubbling.
-    def on(kind : EventKind, capture = false, &block : Event -> Nil) : Subscription
+    #
+    # Pointer down, up, move and cancel events reach the listener only for
+    # *button*, the primary (left) one unless given; pass nil for every
+    # button and read `Event#button`:
+    #
+    # ```
+    # view.on(:pointer_down, button: nil) { |event| start_drag(event.button, event.local_position) }
+    # ```
+    def on(kind : EventKind, capture = false, *, button : Garnet::Input::MouseButton? = Garnet::Input::MouseButton::Left,
+           &block : Event -> Nil) : Subscription
       raise ClosedError.new("Interaction is closed") if closed?
-      subscription = Subscription.new(kind, capture, block)
+      subscription = Subscription.new(kind, capture, block, button)
       @listeners.reject! { |listener| !listener.active? }
       @listeners << subscription
       subscription
@@ -289,6 +325,9 @@ module Garnet::UI
     @frame : Frame?
     @hover = [] of Entity
     @pressed : Region?
+    # The region each held non-primary mouse button pressed, which gets
+    # that button's moves, release and cancel (pointer capture).
+    @captures = {} of Garnet::Input::MouseButton => Region
     @focused : Region?
     @modal_history = [] of Tuple(Entity, Entity?)
     @known = [] of Interaction
@@ -432,6 +471,7 @@ module Garnet::UI
         @frame = frame
         @focused = updated_region(frame, @focused)
         @pressed = updated_region(frame, @pressed)
+        @captures.each { |button, region| @captures[button] = updated_region(frame, region) || region }
         prune
         if restore
           target = frame.entries.find { |region| region.entity.same?(restore) && frame.valid?(region) }
@@ -458,18 +498,30 @@ module Garnet::UI
         @pointer_known = true
         prune
         update_hover
-        if target = @pressed || @frame.try(&.hit(x, y))
+        if target = @pressed || (@captures.empty? ? @frame.try(&.hit(x, y)) : nil)
           emit(EventKind::PointerMove, target)
           if @pressed && valid?(target) && (point = target.local(x, y))
             target.text_field.try &.select(point[0], point[1], extend_selection: true)
           end
         end
+        @captures.to_a.each do |button, region|
+          emit(EventKind::PointerMove, region, button: button) if valid?(region)
+        end
       end
     end
 
-    # Presses at the last pointer position and starts pointer capture when allowed.
-    def down(pointer : Garnet::Input::PointerInfo? = nil)
+    # Presses *button* at the last pointer position and starts pointer
+    # capture when allowed.
+    #
+    # The primary (left) button focuses, presses and clicks. Another button
+    # captures the target it pressed until its `#up`, which gets its moves
+    # and release (listeners opt in with `Interaction#on`'s *button*). The
+    # right button then opens a context menu (`EventKind::ContextMenu`)
+    # unless a pointer-down listener prevents the default, as a right-drag
+    # camera does; the drag keeps its capture either way.
+    def down(pointer : Garnet::Input::PointerInfo? = nil, button : Garnet::Input::MouseButton = Garnet::Input::MouseButton::Left)
       @pointer = pointer if pointer
+      return secondary_down(button) unless button.left?
       process do
         prune
         if @pointer_known && (overlay = @frame.try(&.dismissible)) &&
@@ -527,9 +579,12 @@ module Garnet::UI
       consumed
     end
 
-    # Releases the press and emits a click when the same eligible target is under the pointer.
-    def up(pointer : Garnet::Input::PointerInfo? = nil)
+    # Releases *button*. The primary button's release emits a click when the
+    # same eligible target is under the pointer; another button's goes to
+    # the target it pressed.
+    def up(pointer : Garnet::Input::PointerInfo? = nil, button : Garnet::Input::MouseButton = Garnet::Input::MouseButton::Left)
       @pointer = pointer if pointer
+      return secondary_up(button) unless button.left?
       process do
         prune
         pressed = @pressed
@@ -541,6 +596,40 @@ module Garnet::UI
           if pressed && hit && pressed.entity.same?(hit.entity) && valid?(pressed) && !event.default_prevented?
             emit(EventKind::Click, hit)
           end
+        end
+      end
+    end
+
+    # Whether *button*, a non-primary mouse button, is held over a target
+    # that captured it.
+    def captured?(button : Garnet::Input::MouseButton) : Bool
+      @captures.has_key?(button)
+    end
+
+    private def secondary_down(button : Garnet::Input::MouseButton) : Nil
+      process do
+        prune
+        if @pointer_known && (overlay = @frame.try(&.dismissible)) &&
+           !overlay.contains?(@x, @y) && (dismiss = overlay.entity[Dismissible]?) && dismiss.outside?
+          @deferred << -> { dismiss.dismiss }
+          next
+        end
+        target = @pointer_known ? @frame.try(&.hit(@x, @y)) : nil
+        next unless target
+        @captures[button]?.try { |old| emit(EventKind::PointerCancel, old, button: button) if valid?(old) }
+        @captures[button] = target
+        event = emit(EventKind::PointerDown, target, button: button)
+        if button.right? && valid?(target) && !event.default_prevented?
+          emit(EventKind::ContextMenu, target, pointer_id: nil)
+        end
+      end
+    end
+
+    private def secondary_up(button : Garnet::Input::MouseButton) : Nil
+      process do
+        prune
+        if target = @captures.delete(button)
+          emit(EventKind::PointerUp, target, button: button) if valid?(target)
         end
       end
     end
@@ -783,7 +872,7 @@ module Garnet::UI
         elsif dismiss = @frame.try(&.dismissible).try { |region| region.entity[Dismissible]? }
           @deferred << -> { dismiss.dismiss }
           handled = true
-        elsif @pressed
+        elsif @pressed || !@captures.empty?
           cancel_pressed
           handled = true
         end
@@ -907,6 +996,9 @@ module Garnet::UI
         pressed.interaction.try(&.pressed = false)
         emit(EventKind::PointerCancel, pressed) if valid?(pressed)
       end
+      captures = @captures.to_a
+      @captures.clear
+      captures.each { |button, region| emit(EventKind::PointerCancel, region, button: button) if valid?(region) }
     end
 
     private def clear_hover : Nil
@@ -948,6 +1040,7 @@ module Garnet::UI
           @pressed = nil
         end
       end
+      @captures.reject! { |_, region| !valid?(region) }
       if focused = @focused
         unless valid?(focused)
           focused.interaction.try(&.focused = false)
@@ -997,8 +1090,9 @@ module Garnet::UI
       end
     end
 
-    private def emit(kind : EventKind, region : Region, bubble = true, pointer_id : UInt64? = @touch_id, pointer_position = true) : Event
-      event = Event.new(kind, region.entity, @x, @y, @deferred, pointer_id, pointer_position ? region.local(@x, @y) : nil, region.width, @world, @pointer, @modifiers)
+    private def emit(kind : EventKind, region : Region, bubble = true, pointer_id : UInt64? = @touch_id, pointer_position = true,
+                     button : Garnet::Input::MouseButton = Garnet::Input::MouseButton::Left) : Event
+      event = Event.new(kind, region.entity, @x, @y, @deferred, pointer_id, pointer_position ? region.local(@x, @y) : nil, region.width, @world, @pointer, @modifiers, button)
       begin
         # Snapshot all listeners before invoking any; additions wait for next event.
         listeners = region.path.map { |entity| {entity, entity[Interactive]?.try(&.state.listeners) || [] of Subscription} }
@@ -1018,7 +1112,7 @@ module Garnet::UI
           event.phase = phase
           subscriptions.each do |subscription|
             break if event.immediate_stopped? || !valid?(region)
-            subscription.call(event) if subscription.active? && subscription.kind == kind && subscription.capture? == capture
+            subscription.call(event) if subscription.active? && subscription.accepts?(event) && subscription.capture? == capture
           end
         end
       ensure
