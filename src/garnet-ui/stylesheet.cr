@@ -1,7 +1,7 @@
 module Garnet::UI
   # States the UI systems keep on elements, for stylesheets to match with
-  # `:hovered`, `:pressed`, `:focused`, `:disabled`, `:current`, `:changed`
-  # and `:badged`. `ui.states` sets the first four from interaction,
+  # `:hovered`, `:pressed`, `:focused`, `:disabled`, `:current`, `:changed`,
+  # `:badged` and `:drag_over` (see `Droppable`). `ui.states` sets the first four from interaction,
   # widgets set `Current` (an active tab), and `ui.attention` sets
   # `Changed` and `Badged`.
   struct Hovered < Garnet::Component
@@ -178,7 +178,7 @@ module Garnet::UI
 
   # A `Garnet::Selector` from a CSS-style string (see `Garnet.selector`),
   # with the UI's states: `:hovered`, `:pressed`, `:focused`, `:disabled`,
-  # `:current`, `:changed` and `:badged`.
+  # `:current`, `:changed`, `:badged` and `:drag_over`.
   #
   # ```
   # UI.selector("#save.Button.Danger:hovered")
