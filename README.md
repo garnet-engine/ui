@@ -267,6 +267,10 @@ presented layout through `router.navigate(direction)`. `frame.accessibility`
 publishes the clipped bounds, roles, labels, values, and focus state for host
 accessibility adapters.
 
+Give an element `RequestFocus` to move keyboard focus to it from UI code
+that has no router: the next `Router#present` of a frame where it is
+visible and focusable focuses it and removes the marker.
+
 ### Modifiers, canvas keys and pre-layout hooks
 
 `Router#modifiers` holds the keyboard modifiers currently down; `UI::Plugin`

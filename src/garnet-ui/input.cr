@@ -480,6 +480,13 @@ module Garnet::UI
           target = frame.entries.find { |region| frame.valid?(region) && region.interaction.not_nil!.focusable? }
           focus(target) if target
         end
+        requested = frame.entries.find do |region|
+          region.entity[RequestFocus]? && frame.valid?(region) && region.interaction.not_nil!.focusable?
+        end
+        if requested
+          requested.entity.delete(RequestFocus)
+          focus(requested)
+        end
         update_hover if @pointer_known
       end
     end

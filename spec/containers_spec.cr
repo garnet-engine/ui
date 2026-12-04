@@ -282,3 +282,32 @@ it "collapses a lower dock to its tabs and restores content and split proportion
 ensure
   driver.try &.close
 end
+
+describe Garnet::UI::RequestFocus do
+  it "focuses a requested element on the next present and drops the request" do
+    face = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))
+    family = Garnet::Text::FontFamily.new([face.as(Garnet::Text::Font)])
+    root = ContainerUI::Widgets.panel
+    field = nil.as(Garnet::Entity?)
+    hidden = nil.as(Garnet::Entity?)
+    ContainerUI.build(root, family) do |gui|
+      field = gui.text_field("name", test_id: "name")
+      hidden = gui.text_field("later", display: false)
+    end
+    driver = ContainerUI::TestDriver.new(root, 200_f32, 100_f32)
+    name = field.not_nil!
+    name[ContainerUI::Interactive].state.focused?.should be_false
+    name << ContainerUI::RequestFocus.new
+    driver.refresh
+    name[ContainerUI::Interactive].state.focused?.should be_true
+    name[ContainerUI::RequestFocus]?.should be_nil
+    # A request for an element that isn't shown waits until it is.
+    later = hidden.not_nil!
+    later << ContainerUI::RequestFocus.new
+    driver.refresh
+    later[ContainerUI::RequestFocus]?.should_not be_nil
+    name[ContainerUI::Interactive].state.focused?.should be_true
+  ensure
+    driver.try &.close
+  end
+end

@@ -76,3 +76,13 @@ module Garnet::UI
     end
   end
 end
+
+module Garnet::UI
+  # Asks the router to focus this element: the next `Router#present` of a
+  # frame where it is visible and focusable focuses it and removes the
+  # marker. UI code without a router (a mode's panel, a list slot) uses it
+  # to move the keyboard into a field it just showed, such as an inline
+  # rename.
+  struct RequestFocus < Garnet::Component
+  end
+end
