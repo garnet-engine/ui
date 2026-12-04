@@ -420,30 +420,34 @@ Nothing is deferred and there is no tree to diff: the calls return the
 entities themselves.
 
 ```crystal
-UI.build(panel, family, text_size: 15) do |ui|
-  ui.row(gap: 8, padding: 12, align: :center) do
-    ui.label("Volume", foreground: :muted)
-    ui.slider(bind: UI.field(player, Settings, volume))   # Amount <-> Settings#volume
-    ui.checkbox("Music", bind: UI.field(player, Settings, music?))
-    ui.spacer
-    ui.button("Reset", Danger.new, box: UI::BoxStyle.new(fill: :accent)) do |event|
+UI.build(panel, family, text_size: 15) do |gui|
+  gui.row(gap: 8, padding: 12, align: :center) do
+    gui.label("Volume", foreground: :muted)
+    gui.slider(bind: UI.field(player, Settings, volume))   # Amount <-> Settings#volume
+    gui.checkbox("Music", bind: UI.field(player, Settings, music?))
+    gui.spacer
+    gui.button("Reset", Danger.new, box: UI::BoxStyle.new(fill: :accent)) do |event|
       event.defer { player << Settings.new }
     end
   end
-  ui.label(revision: -> { game.revision }) { "Score #{game.score}" }
-  ui.list_of(-> { bag.items }, key: ->(item : Item) { item.id }, revision: -> { bag.revision }, gap: 4) do |item, inner|
+  gui.label(revision: -> { game.revision }) { "Score #{game.score}" }
+  gui.list_of(-> { bag.items }, key: ->(item : Item) { item.id }, revision: -> { bag.revision }, gap: 4) do |item, inner|
     item_row(inner, item)                                  # a template
   end
-  ui.show(-> { selection.any? }) { |inner| details(inner) }
+  gui.show(-> { selection.any? }) { |inner| details(inner) }
 end
 ```
+
+The builder is conventionally named `gui`: ameba's `Naming/BlockParameterName`
+wants block parameters of three letters or more, so `gui` passes with the
+default configuration where `ui` would need an exception in every shard.
 
 Templates are plain methods that take the builder and return what they built:
 
 ```crystal
-def item_row(ui : UI::Builder, item : UI::ListItem(Item)) : Garnet::Entity
-  ui.row(gap: 4, test_id: "item-#{item.value.id}") do
-    ui.label { item.value.name }
+def item_row(gui : UI::Builder, item : UI::ListItem(Item)) : Garnet::Entity
+  gui.row(gap: 4, test_id: "item-#{item.value.id}") do
+    gui.label { item.value.name }
   end
 end
 ```
@@ -465,7 +469,7 @@ from a block), `button`, `checkbox`, `switch`, `slider` (with a
 `list_of` (`ListOf`) and `show` (`Show`) cover the common elements; `add`
 attaches any other widget, such as one from `Widgets`, with the same
 options, and `apply` sets options on an element without attaching it.
-`on(entity, :click) { ... }` adds a listener. `UI.build(family) { |ui| ... }`
+`on(entity, :click) { ... }` adds a listener. `UI.build(family) { |gui| ... }`
 builds one detached element (a dock panel, a split pane side, a `Root`),
 and `list_of` and `show` templates build exactly one element each.
 [Field Pack](examples/field_pack/view.cr) and the gallery are built this way.

@@ -6,14 +6,14 @@ module Garnet::UI
   # themselves, ready for `<<`, `Bind`, handlers and specs.
   #
   # ```
-  # UI.build(root, family) do |ui|
-  #   ui.row(gap: 8, padding: 12) do
-  #     ui.label("Volume")
-  #     ui.slider(bind: UI.field(player, Settings, volume))
-  #     ui.button("Reset") { |event| event.defer { player << Settings.new } }
+  # UI.build(root, family) do |gui|
+  #   gui.row(gap: 8, padding: 12) do
+  #     gui.label("Volume")
+  #     gui.slider(bind: UI.field(player, Settings, volume))
+  #     gui.button("Reset") { |event| event.defer { player << Settings.new } }
   #   end
-  #   ui.list_of(-> { bag.items }, key: ->(item : Item) { item.id }, revision: -> { bag.revision }) do |item, ui|
-  #     inventory_row(ui, item)
+  #   gui.list_of(-> { bag.items }, key: ->(item : Item) { item.id }, revision: -> { bag.revision }) do |item, gui|
+  #     inventory_row(gui, item)
   #   end
   # end
   # ```
@@ -21,10 +21,10 @@ module Garnet::UI
   # Templates are plain methods that take the builder:
   #
   # ```
-  # def inventory_row(ui : UI::Builder, item : UI::ListItem(Item)) : Entity
-  #   ui.row(gap: 4) do
-  #     ui.label { item.value.name }
-  #     ui.label(color: MUTED) { item.value.count.to_s }
+  # def inventory_row(gui : UI::Builder, item : UI::ListItem(Item)) : Entity
+  #   gui.row(gap: 4) do
+  #     gui.label { item.value.name }
+  #     gui.label(color: MUTED) { item.value.count.to_s }
   #   end
   # end
   # ```
@@ -308,9 +308,9 @@ module Garnet::UI
   # *parent*. *family* is the font text helpers use.
   #
   # ```
-  # UI.build(panel, family) do |ui|
-  #   ui.label("Settings", size: 18)
-  #   ui.checkbox("Music", bind: UI.field(player, Settings, music?))
+  # UI.build(panel, family) do |gui|
+  #   gui.label("Settings", size: 18)
+  #   gui.checkbox("Music", bind: UI.field(player, Settings, music?))
   # end
   # ```
   def self.build(parent : Entity, family : Text::FontFamily? = nil, *, text_size : Number = 14,
@@ -325,7 +325,7 @@ module Garnet::UI
   # dock panels, `Root.new`).
   #
   # ```
-  # root = UI.build(family) { |ui| ui.column(padding: 12) { ui.label("Hello") } }
+  # root = UI.build(family) { |gui| gui.column(padding: 12) { gui.label("Hello") } }
   # view = UI::Root.new(root)
   # ```
   def self.build(family : Text::FontFamily? = nil, *, text_size : Number = 14,

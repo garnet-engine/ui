@@ -1,4 +1,5 @@
 require "spec"
+require "../src/garnet-ui"
 require "../src/garnet-ui/testing"
 require "../examples/field_pack/view"
 require "garnet-text-harfbuzz"

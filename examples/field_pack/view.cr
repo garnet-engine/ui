@@ -1,4 +1,6 @@
-require "garnet-ui"
+# The view alone, without a host. Its includers require garnet-ui first:
+# desktop.cr as a game would, and spec/field_pack_spec.cr from this shard's
+# own sources, so the spec never loads a second copy from lib/.
 
 module Garnet::Examples::FieldPack
   alias U = Garnet::UI
@@ -47,36 +49,36 @@ module Garnet::Examples::FieldPack
       buffer = @search.buffer
       selection = -> { @selected_revision }
       names = traveler.buffer
-      U.build(@entity, @family, text_size: 15) do |ui|
-        ui.apply(@entity, box: U::BoxStyle.new(fill: :background, radius: 7_f32), padding: 22, gap: 13)
-        ui.row(align: :center) do
-          ui.label("Field Pack", size: 28, foreground: :foreground, grow: 1)
-          action(ui, "Settings  ·  F2", "settings") { show_settings }
+      U.build(@entity, @family, text_size: 15) do |gui|
+        gui.apply(@entity, box: U::BoxStyle.new(fill: :background, radius: 7_f32), padding: 22, gap: 13)
+        gui.row(align: :center) do
+          gui.label("Field Pack", size: 28, foreground: :foreground, grow: 1)
+          action(gui, "Settings  ·  F2", "settings") { show_settings }
         end
-        ui.row(align: :center, gap: 10) do
-          ui.label("Find item", foreground: :muted)
-          field(ui, @search, "Find item", "search", grow: 1)
-          action(ui, "Clear", "clear") { @search.buffer.replace_all("") }
+        gui.row(align: :center, gap: 10) do
+          gui.label("Find item", foreground: :muted)
+          field(gui, @search, "Find item", "search", grow: 1)
+          action(gui, "Clear", "clear") { @search.buffer.replace_all("") }
         end
-        ui.row(gap: 15, align: :stretch) do
+        gui.row(gap: 15, align: :stretch) do
           # One child per query: a new query replaces the result column.
-          ui.list_of(-> { [buffer.text] }, key: ->(query : String) { query }, revision: -> { buffer.revision },
+          gui.list_of(-> { [buffer.text] }, key: ->(query : String) { query }, revision: -> { buffer.revision },
             basis: L::Length.points(0), grow: 3, gap: 7, padding: 12, box: SURFACE) do |entry, results|
             results_for(results, entry.value)
           end
-          ui.column(basis: L::Length.points(0), grow: 2, gap: 10, padding: 15, box: SURFACE) do
-            ui.column(gap: 8) do
-              ui.label(size: 14, foreground: :muted, revision: selection) { @selected.category }
-              ui.label(size: 23, foreground: :foreground, revision: selection) { @selected.name }
-              ui.label(size: 16, foreground: :foreground, revision: selection) { @selected.note }
+          gui.column(basis: L::Length.points(0), grow: 2, gap: 10, padding: 15, box: SURFACE) do
+            gui.column(gap: 8) do
+              gui.label(size: 14, foreground: :muted, revision: selection) { @selected.category }
+              gui.label(size: 23, foreground: :foreground, revision: selection) { @selected.name }
+              gui.label(size: 16, foreground: :foreground, revision: selection) { @selected.note }
             end
-            action(ui, "Pin to quick slot", "pin") { pin(@selected) }
-            ui.label(size: 14, foreground: :muted, revision: -> { @pinned_revision }) do
+            action(gui, "Pin to quick slot", "pin") { pin(@selected) }
+            gui.label(size: 14, foreground: :muted, revision: -> { @pinned_revision }) do
               @pinned.try { |item| "Quick slot · #{item.name}" } || "Quick slot is empty"
             end
           end
         end
-        ui.label(foreground: :muted, revision: -> { names.revision }) do
+        gui.label(foreground: :muted, revision: -> { names.revision }) do
           "Traveler · #{names.text.empty? ? "Unnamed" : names.text}"
         end
       end
@@ -85,15 +87,15 @@ module Garnet::Examples::FieldPack
     private SURFACE = U::BoxStyle.new(fill: :surface, radius: 7_f32)
 
     # The result column for *query*: a count and a virtual list of matches.
-    private def results_for(ui : U::Builder, query : String) : Entity
+    private def results_for(gui : U::Builder, query : String) : Entity
       needle = query.strip.downcase
       matches = needle.empty? ? @items : @items.select { |item| item.name.downcase.includes?(needle) || item.category.downcase.includes?(needle) }
-      ui.column(gap: 8) do
-        ui.label(matches.size == 1 ? "1 item" : "#{matches.size} items", size: 13, foreground: :muted)
+      gui.column(gap: 8) do
+        gui.label(matches.size == 1 ? "1 item" : "#{matches.size} items", size: 13, foreground: :muted)
         if matches.empty?
-          ui.label("No matching items", foreground: :foreground)
+          gui.label("No matching items", foreground: :foreground)
         else
-          ui.add(U::Widgets.virtual_list(matches.size, 35_f32, 286_f32) { |slot| item_slot(matches, slot) },
+          gui.add(U::Widgets.virtual_list(matches.size, 35_f32, 286_f32) { |slot| item_slot(matches, slot) },
             box: U::BoxStyle.new(fill: :background, radius: 5_f32))
         end
       end
@@ -127,13 +129,13 @@ module Garnet::Examples::FieldPack
     private def build_settings : Tuple(Entity, Entity)
       dialog = U::Widgets.dialog(entity, 420_f32, 268_f32, label: "Settings")
       theme = U::Widgets.switch(U::Label.new("High contrast", @family, 16_f32))
-      U.build(dialog, @family, text_size: 16) do |ui|
-        ui.column(padding: 18, gap: 9) do
-          ui.label("Settings", size: 25, foreground: :foreground)
-          ui.label("Traveler name", size: 14, foreground: :muted)
-          field(ui, traveler, "Traveler name", "traveler")
-          ui.add(theme, U::Semantics.new(:switch, "High contrast", test_id: "theme"), foreground: :foreground)
-          action(ui, "Done", "done") { dialog << U::Shown.new(false) }
+      U.build(dialog, @family, text_size: 16) do |gui|
+        gui.column(padding: 18, gap: 9) do
+          gui.label("Settings", size: 25, foreground: :foreground)
+          gui.label("Traveler name", size: 14, foreground: :muted)
+          field(gui, traveler, "Traveler name", "traveler")
+          gui.add(theme, U::Semantics.new(:switch, "High contrast", test_id: "theme"), foreground: :foreground)
+          action(gui, "Done", "done") { dialog << U::Shown.new(false) }
         end
       end
       {dialog, theme}
@@ -142,7 +144,7 @@ module Garnet::Examples::FieldPack
     # One reused row of the virtual list: it shows the item at the slot's
     # `RowIndex`, highlighted while selected.
     private def item_slot(items : Array(Item), slot : Entity) : Entity
-      button = U.build(@family) { |ui| action(ui, "", "", height: 34) { select_item(items[slot[U::RowIndex].value]) } }
+      button = U.build(@family) { |gui| action(gui, "", "", height: 34) { select_item(items[slot[U::RowIndex].value]) } }
       button << U::Bind.apply(-> { {slot[U::RowIndex].value, @selected.id} }) do |node, (index, selected)|
         item = items[index]
         node << U::Caption.new(row_label(item))
@@ -160,14 +162,14 @@ module Garnet::Examples::FieldPack
       end
     end
 
-    private def field(ui : U::Builder, text, name, id, *, grow = 0) : Entity
-      ui.add(U::Widgets.text_field(text), U::Semantics.new(:text_field, name, test_id: id),
+    private def field(gui : U::Builder, text, name, id, *, grow = 0) : Entity
+      gui.add(U::Widgets.text_field(text), U::Semantics.new(:text_field, name, test_id: id),
         box: U::BoxStyle.new(fill: :background, border: U::Border.new(1_f32, :border), radius: 5_f32),
         height: 39, padding: 7, grow: grow)
     end
 
-    private def action(ui : U::Builder, text, id, *, height = 36, &call : ->) : Entity
-      ui.button(text, U::Semantics.new(:button, text, test_id: id), foreground: :foreground,
+    private def action(gui : U::Builder, text, id, *, height = 36, &call : ->) : Entity
+      gui.button(text, U::Semantics.new(:button, text, test_id: id), foreground: :foreground,
         box: U::BoxStyle.new(fill: :accent, radius: 5_f32), height: height, padding: 7, shrink: 0) do |event|
         event.defer { call.call }
       end

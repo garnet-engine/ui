@@ -1,3 +1,4 @@
+require "garnet-ui"
 require "./view"
 require "garnet-ui-glfw"
 require "garnet-text-harfbuzz"
