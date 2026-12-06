@@ -216,7 +216,7 @@ module Garnet::UI
     # Optional shared MSDF glyph atlas (or per-font cache) used to render
     # `Label` and `RichLabel` captions on the GPU instead of CPU vector glyph
     # tessellation.
-    property msdf_atlas : Text::MsdfAtlas | MsdfAtlasCache | Nil
+    property msdf_atlas : MsdfAtlasSource?
     # What elements looked like when last seen; see `Attention`.
     getter attention = Attention.new
     # The frame laid out most recently.
@@ -240,7 +240,7 @@ module Garnet::UI
 
     # Wraps the UI tree rooted at *entity* and assigns its default *theme*.
     def initialize(@entity, @theme = Theme.dark,
-                   @msdf_atlas : Text::MsdfAtlas | MsdfAtlasCache | Nil = nil,
+                   @msdf_atlas : MsdfAtlasSource? = nil,
                    *, msdf_text : Bool = false)
       @msdf_atlas = MsdfAtlasCache.new if msdf_text && @msdf_atlas.nil?
     end

@@ -6,14 +6,14 @@ module Garnet::UI
     getter size : Float32
     getter color : Garnet::Color
     getter align : Text::TextAlign
-    property msdf_atlas : Text::MsdfAtlas | MsdfAtlasCache | Nil
+    property msdf_atlas : MsdfAtlasSource?
     @cache = {} of Float32 => Text::RichParagraph
     @drawings = {} of Tuple(Float32, Garnet::Color, UInt64) => Graphics::Drawing
 
     def initialize(spans : Indexable(Text::RichSpan), fonts : Text::RichFontSet | Text::FontFamily,
                    size : Number = 18, @color : Garnet::Color = Garnet::Color::WHITE,
                    @align : Text::TextAlign = Text::TextAlign::Start,
-                   @msdf_atlas : Text::MsdfAtlas | MsdfAtlasCache | Nil = nil)
+                   @msdf_atlas : MsdfAtlasSource? = nil)
       @spans = spans.to_a
       @fonts = fonts.is_a?(Text::RichFontSet) ? fonts : Text::RichFontSet.new(fonts)
       @size = size.to_f32
@@ -23,7 +23,7 @@ module Garnet::UI
     def self.markup(text : String, fonts : Text::RichFontSet | Text::FontFamily,
                     size : Number = 18, color : Garnet::Color = Garnet::Color::WHITE,
                     align : Text::TextAlign = Text::TextAlign::Start,
-                    msdf_atlas : Text::MsdfAtlas | MsdfAtlasCache | Nil = nil) : self
+                    msdf_atlas : MsdfAtlasSource? = nil) : self
       font_set = fonts.is_a?(Text::RichFontSet) ? fonts : Text::RichFontSet.new(fonts)
       new(Text::RichText.parse_markup(text, font_set.icons), font_set, size, color, align, msdf_atlas)
     end
@@ -43,7 +43,7 @@ module Garnet::UI
 
     def drawing(width : Float32, paint : Garnet::Color = @color,
                 link_color : Garnet::Color = Garnet::Color.new(0.25_f32, 0.55_f32, 0.95_f32, 1_f32),
-                *, msdf_atlas : Text::MsdfAtlas | MsdfAtlasCache | Nil = nil) : Graphics::Drawing
+                *, msdf_atlas : MsdfAtlasSource? = nil) : Graphics::Drawing
       width = {width, 0.001_f32}.max
       source = msdf_atlas || @msdf_atlas
       atlas_id = source ? source.object_id : 0_u64
