@@ -85,3 +85,41 @@ ensure
   router.try &.close
   ui.try &.close
 end
+
+it "reuses cached rounded box paths across layouts with unchanged geometry" do
+  root = StyledUI::Widgets.panel
+  node = StyledUI::Widgets.panel(StyledUI::Style.new(
+    layout: StyledLayout::Style.new(width: StyledLayout::Length.points(64_f32), height: StyledLayout::Length.points(28_f32))))
+  node << StyledUI::BoxStyle.new(
+    fill: Garnet::Color::WHITE,
+    radius: 6_f32,
+    border: StyledUI::Border.new(1_f32, Garnet::Color::BLACK))
+  root << node
+  ui = StyledUI::Root.new(root)
+  shapes_of = ->(drawing : Garnet::Graphics::Drawing) {
+    result = [] of Garnet::Vector::Shape
+    stack = [drawing]
+    while current = stack.pop?
+      current.each do |op|
+        case op
+        when Garnet::Graphics::PrimitiveOp
+          if shape = op.primitive.as?(Garnet::Vector::Shape)
+            result << shape
+          end
+        when Garnet::Graphics::PictureOp
+          stack << op.content
+        end
+      end
+    end
+    result
+  }
+  first_shapes = shapes_of.call(ui.layout(100_f32, 100_f32).drawing)
+  second_shapes = shapes_of.call(ui.layout(100_f32, 100_f32).drawing)
+  first_shapes.size.should eq(2)
+  second_shapes.size.should eq(2)
+  first_shapes[0].path.same?(second_shapes[0].path).should be_true
+  first_shapes[1].path.same?(second_shapes[1].path).should be_true
+  first_shapes[0].mesh.not_nil!.positions.same?(second_shapes[0].mesh.not_nil!.positions).should be_true
+ensure
+  ui.try &.close
+end

@@ -103,3 +103,34 @@ ensure
   router.try &.close
   view.try &.close
 end
+
+it "prunes router hover and focus when world-attached entities are detached or destroyed" do
+  world = Garnet::World.new
+  root = RetainedUI::Widgets.panel
+  child = RetainedUI::Widgets.panel
+  grandchild = RetainedUI::Widgets.button(style: RetainedUI::Style.new(
+    layout: Garnet::Layout::Style.new(width: Garnet::Layout::Length.points(40), height: Garnet::Layout::Length.points(40))))
+  child << grandchild
+  root << child
+  world.adopt(root)
+  view = RetainedUI::Root.new(root)
+  router = RetainedUI::Router.new
+  router.present(view.layout(80_f32, 80_f32))
+  state = grandchild[RetainedUI::Interactive].state
+  router.move(10_f32, 10_f32)
+  router.tab
+  state.hovered?.should be_true
+  state.focused?.should be_true
+  # Still attached across frames: hover and focus persist.
+  router.present(view.layout(80_f32, 80_f32))
+  state.hovered?.should be_true
+  state.focused?.should be_true
+  # Destroying the ancestor prunes hover and focus on the next present.
+  world.destroy(child)
+  router.present(view.layout(80_f32, 80_f32))
+  state.hovered?.should be_false
+  state.focused?.should be_false
+ensure
+  router.try &.close
+  view.try &.close
+end
