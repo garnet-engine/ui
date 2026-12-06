@@ -141,7 +141,14 @@ module Garnet::UI
       path.each_with_index do |entity, index|
         style = entity[Style]?
         return false if entity.dead? || !style || !style.visible? || !style.enabled? || !style.layout.display?
-        return false if index > 0 && !path[index - 1].children.includes?(entity)
+        if index > 0
+          parent = path[index - 1]
+          if entity.world
+            return false unless entity.parent.same?(parent)
+          else
+            return false unless parent.children.includes?(entity)
+          end
+        end
       end
       true
     end
@@ -153,7 +160,7 @@ module Garnet::UI
     protected def scroll_path(x : Float32, y : Float32) : Array(Entity)
       return [] of Entity unless x >= 0 && x < width && y >= 0 && y < height
       entries.reverse_each do |region|
-        if live_path?(region) && region.contains?(x, y) && region.clips.all?(&.contains?(x, y))
+        if region.contains?(x, y) && region.clips.all?(&.contains?(x, y)) && live_path?(region)
           return region.path
         end
       end
@@ -163,12 +170,29 @@ module Garnet::UI
     protected def hit(x : Float32, y : Float32) : Region?
       return nil unless x >= 0 && x < width && y >= 0 && y < height
       entries.reverse_each do |region|
-        return region if valid?(region) && region.contains?(x, y) && region.clips.all?(&.contains?(x, y))
+        return region if region.contains?(x, y) && region.clips.all?(&.contains?(x, y)) && valid?(region)
       end
       nil
     end
 
     protected def attached?(entity : Entity) : Bool
+      return false if entity.dead? || root.dead?
+      return true if entity.same?(root)
+      # World-attached trees maintain direct parent links: walk up in O(depth)
+      # with zero allocations instead of scanning the full UI tree.
+      if owner = root.world
+        return false unless entity.world.same?(owner)
+        current : Entity? = entity
+        steps = 0
+        while node = current
+          return true if node.same?(root)
+          return false if node.dead?
+          steps += 1
+          return false if steps > 256
+          current = node.parent
+        end
+        return false
+      end
       pending = [root]
       seen = Set(Entity).new
       until pending.empty?

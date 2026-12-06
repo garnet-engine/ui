@@ -285,6 +285,12 @@ module Garnet::UI
       end
     end
 
+    MAX_PATH_CACHE = 1024
+    @@path_cache_lock = Thread::Mutex.new
+    @@rounded_cache = {} of Tuple(Float32, Float32, Float32, Float32, Float32, Float32, Float32, Float32) => Vector::Path
+    @@border_cache = {} of Tuple(Float32, Float32, Float32, Float32, Float32, Float32, Float32) => Vector::Path
+    @@square_edge_cache = {} of Tuple(Float32, Float32, Int32, Float32) => Vector::Path
+
     private def paint_uniform_border(canvas, width, height, border, theme) : Bool
       inset = border.width
       return true unless inset > 0_f32
@@ -296,9 +302,17 @@ module Garnet::UI
       # outer one. Keep the masked path for those boxes.
       return false if inner && (self.class.fit_corners(corners, width, height) != corners ||
                       self.class.fit_corners(inner, inside_w, inside_h) != inner)
-      path = Vector::Path.build do |pen|
-        add_rounded(pen, 0_f32, 0_f32, width, height, corners)
-        add_rounded(pen, inset, inset, inside_w, inside_h, inner) if inner
+      key = {width, height, corners[0], corners[1], corners[2], corners[3], inset}
+      path = @@path_cache_lock.synchronize { @@border_cache[key]? }
+      unless path
+        built = Vector::Path.build do |pen|
+          add_rounded(pen, 0_f32, 0_f32, width, height, corners)
+          add_rounded(pen, inset, inset, inside_w, inside_h, inner) if inner
+        end
+        path = @@path_cache_lock.synchronize do
+          @@border_cache.clear if @@border_cache.size >= MAX_PATH_CACHE
+          @@border_cache[key] ||= built
+        end
       end
       canvas.fill(path, theme.resolve(border.paint), :even_odd)
       true
@@ -308,17 +322,25 @@ module Garnet::UI
       points = { {0_f32, 0_f32}, {width, 0_f32}, {width, height}, {0_f32, height} }
       @borders.each_with_index do |border, side|
         next unless border && border.width > 0_f32
-        a, b = points[side], points[(side + 1) % points.size]
-        cross = side.even? ? height : width
-        fraction = {border.width / cross, 0.5_f32}.min
-        ax, ay = a
-        bx, by = b
-        path = Vector::Path.build do |pen|
-          pen.move_to(ax, ay)
-          pen.line_to(bx, by)
-          pen.line_to(bx + (width - 2_f32 * bx) * fraction, by + (height - 2_f32 * by) * fraction)
-          pen.line_to(ax + (width - 2_f32 * ax) * fraction, ay + (height - 2_f32 * ay) * fraction)
-          pen.close
+        key = {width, height, side, border.width}
+        path = @@path_cache_lock.synchronize { @@square_edge_cache[key]? }
+        unless path
+          a, b = points[side], points[(side + 1) % points.size]
+          cross = side.even? ? height : width
+          fraction = {border.width / cross, 0.5_f32}.min
+          ax, ay = a
+          bx, by = b
+          built = Vector::Path.build do |pen|
+            pen.move_to(ax, ay)
+            pen.line_to(bx, by)
+            pen.line_to(bx + (width - 2_f32 * bx) * fraction, by + (height - 2_f32 * by) * fraction)
+            pen.line_to(ax + (width - 2_f32 * ax) * fraction, ay + (height - 2_f32 * ay) * fraction)
+            pen.close
+          end
+          path = @@path_cache_lock.synchronize do
+            @@square_edge_cache.clear if @@square_edge_cache.size >= MAX_PATH_CACHE
+            @@square_edge_cache[key] ||= built
+          end
         end
         canvas.fill(path, theme.resolve(border.paint))
       end
@@ -339,7 +361,16 @@ module Garnet::UI
     end
 
     private def rounded(x, y, width, height, radii : Corners)
-      Vector::Path.build { |path| add_rounded(path, x, y, width, height, radii) }
+      tl, tr, br, bl = self.class.fit_corners(radii, width, height)
+      key = {x.to_f32, y.to_f32, width.to_f32, height.to_f32, tl, tr, br, bl}
+      if cached = @@path_cache_lock.synchronize { @@rounded_cache[key]? }
+        return cached
+      end
+      built = Vector::Path.build { |path| add_rounded(path, x, y, width, height, {tl, tr, br, bl}) }
+      @@path_cache_lock.synchronize do
+        @@rounded_cache.clear if @@rounded_cache.size >= MAX_PATH_CACHE
+        @@rounded_cache[key] ||= built
+      end
     end
 
     private def add_rounded(path, x, y, width, height, radii : Corners)
