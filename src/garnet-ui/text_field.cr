@@ -403,6 +403,11 @@ module Garnet::UI
       buffer.select(extend_selection ? buffer.anchor : offset, offset)
     end
 
+    protected def caret_rect : Layout::Rect?
+      caret = @caret || return
+      Layout::Rect.new(@inset + caret.x - @offset, @inset + caret.top - @scroll_y, 1_f32, caret.height)
+    end
+
     protected def draw(canvas : Graphics::Recorder) : Nil
       canvas.save do
         canvas.translate(-@offset, -@scroll_y)

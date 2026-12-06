@@ -115,13 +115,43 @@ module Garnet::UI
     end
   end
 
+  # Lazily creates and shares one `Text::MsdfAtlas` per `Text::Font` across UI
+  # labels and rich-text spans so multi-font / fallback families render via GPU
+  # MSDF quads without manual per-font atlas wiring.
+  class MsdfAtlasCache
+    getter atlases = {} of Text::Font => Text::MsdfAtlas
+
+    def initialize(@glyph_size : Int32 = 32, @px_range : Float32 = 4_f32,
+                   @atlas_width : Int32 = 512, @atlas_height : Int32 = 512)
+    end
+
+    def [](font : Text::Font) : Text::MsdfAtlas
+      @atlases[font] ||= Text::MsdfAtlas.new(
+        font,
+        glyph_size: @glyph_size,
+        px_range: @px_range,
+        atlas_width: @atlas_width,
+        atlas_height: @atlas_height
+      )
+    end
+
+    def glyph_count : Int32
+      @atlases.values.sum(&.glyph_count)
+    end
+  end
+
+  alias MsdfAtlasSource = Text::MsdfAtlas | MsdfAtlasCache
+
   class Label
     getter text : String, family : Text::FontFamily, size : Float32, color : Garnet::Color
+    property msdf_atlas : MsdfAtlasSource?
     @cache = {} of Float32 => Text::Paragraph
-    @drawings = {} of Tuple(Float32, Garnet::Color) => Graphics::Drawing
+    @drawings = {} of Tuple(Float32, Garnet::Color, UInt64) => Graphics::Drawing
 
     # *size* is in layout units and takes any number.
-    def initialize(@text : String, @family : Text::FontFamily, size : Number = 18, @color : Garnet::Color = Garnet::Color::WHITE)
+    def initialize(@text : String, @family : Text::FontFamily, size : Number = 18,
+                   @color : Garnet::Color = Garnet::Color::WHITE,
+                   @msdf_atlas : MsdfAtlasSource? = nil)
       @size = size.to_f32
       raise ArgumentError.new("Invalid font size") unless @size.finite? && @size > 0 && @size <= 4096
     end
@@ -135,12 +165,48 @@ module Garnet::UI
       @cache[width] ||= Text::Paragraph.layout(text, family, Text::ParagraphStyle.new(size, width))
     end
 
-    def drawing(width : Float32, paint : Garnet::Color = color) : Graphics::Drawing
+    def drawing(width : Float32, paint : Garnet::Color = color, *,
+                msdf_atlas : MsdfAtlasSource? = nil) : Graphics::Drawing
       width = {width, 0.001_f32}.max
       paragraph = paragraph(width)
-      key = {width, paint}
+      source = msdf_atlas || @msdf_atlas
+      atlas_id = source ? source.object_id : 0_u64
+      key = {width, paint, atlas_id}
       @drawings.clear if @drawings.size >= 8 && !@drawings.has_key?(key)
-      @drawings[key] ||= paragraph.drawing(paint)
+      @drawings[key] ||= if source
+                           msdf_paragraph_drawing(paragraph, paint, source)
+                         else
+                           paragraph.drawing(paint)
+                         end
+    end
+
+    private def msdf_paragraph_drawing(paragraph : Text::Paragraph, paint : Garnet::Color,
+                                       source : Text::MsdfAtlas | MsdfAtlasCache) : Graphics::Drawing
+      Graphics::Drawing.record do |canvas|
+        lines = paragraph.lines
+        lines.each do |line|
+          line.runs.each do |positioned|
+            atlas = resolve_atlas(source, positioned.run.font)
+            canvas.save do
+              canvas.translate(positioned.x, positioned.baseline)
+              if atlas
+                canvas.draw(positioned.run.msdf_drawing(atlas, paint))
+              else
+                canvas.draw(positioned.run.primitive(paint))
+              end
+            end
+          end
+        end
+      end
+    end
+
+    private def resolve_atlas(source : Text::MsdfAtlas | MsdfAtlasCache, font : Text::Font) : Text::MsdfAtlas?
+      case source
+      when MsdfAtlasCache
+        source[font]
+      when Text::MsdfAtlas
+        source.font.same?(font) ? source : nil
+      end
     end
 
     def measure(constraints : Layout::Constraints) : Layout::Size
