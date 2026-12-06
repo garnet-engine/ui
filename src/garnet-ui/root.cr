@@ -213,6 +213,10 @@ module Garnet::UI
   class Root
     getter entity : Entity
     property theme : Theme
+    # Optional shared MSDF glyph atlas (or per-font cache) used to render
+    # `Label` and `RichLabel` captions on the GPU instead of CPU vector glyph
+    # tessellation.
+    property msdf_atlas : Text::MsdfAtlas | MsdfAtlasCache | Nil
     # What elements looked like when last seen; see `Attention`.
     getter attention = Attention.new
     # The frame laid out most recently.
@@ -235,7 +239,10 @@ module Garnet::UI
     end
 
     # Wraps the UI tree rooted at *entity* and assigns its default *theme*.
-    def initialize(@entity, @theme = Theme.dark)
+    def initialize(@entity, @theme = Theme.dark,
+                   @msdf_atlas : Text::MsdfAtlas | MsdfAtlasCache | Nil = nil,
+                   *, msdf_text : Bool = false)
+      @msdf_atlas = MsdfAtlasCache.new if msdf_text && @msdf_atlas.nil?
     end
 
     # Reports whether retained scopes found in the last layout or advance have clock work.
@@ -419,10 +426,10 @@ module Garnet::UI
             elsif rich = entity[RichCaption]?.try(&.label)
               color = entity[Foreground]?.try { |foreground| theme.resolve(foreground.color).as(Garnet::Color) } || rich.color
               link_color = theme.color?(:primary) || Garnet::Color.new(0.25_f32, 0.55_f32, 0.95_f32, 1_f32)
-              canvas.draw(rich.drawing({content_width - indicator_width, 1_f32}.max, color, link_color))
+              canvas.draw(rich.drawing({content_width - indicator_width, 1_f32}.max, color, link_color, msdf_atlas: @msdf_atlas))
             elsif label = entity[Caption]?.try(&.label)
               color = entity[Foreground]?.try { |foreground| theme.resolve(foreground.color).as(Garnet::Color) } || label.color
-              canvas.draw(label.drawing({content_width - indicator_width, 1_f32}.max, color))
+              canvas.draw(label.drawing({content_width - indicator_width, 1_f32}.max, color, msdf_atlas: @msdf_atlas))
             elsif icon = entity[Icon]?
               icon.draw(canvas, content_width, box.height - 2*inset, theme)
             end

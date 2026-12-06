@@ -412,6 +412,23 @@ module Garnet::UI
       end
     end
 
+    # Returns the screen-space caret rectangle (or focused control bounds when
+    # no caret geometry is available) for positioning an OS IME candidate window,
+    # or `nil` when no editable control has focus.
+    def text_input_rect : Layout::Rect?
+      return unless editing_text?
+      target = @focused || return
+      if caret = target.text_field.try(&.caret_rect)
+        top_left = target.matrix.transform(caret.x, caret.y)
+        bottom_right = target.matrix.transform(caret.x + caret.width, caret.y + caret.height)
+        left, right = {top_left[0], bottom_right[0]}.minmax
+        top, bottom = {top_left[1], bottom_right[1]}.minmax
+        Layout::Rect.new(left, top, {right - left, 1_f32}.max, {bottom - top, 1_f32}.max)
+      else
+        target.bounds
+      end
+    end
+
     # Reports whether keys go to a `KeyInputHandler` first: the focused node
     # or one of its ancestors has a `KeyInputHost`, and the focused node is
     # not a text field. Hosts call `#key` then (see `#key`).

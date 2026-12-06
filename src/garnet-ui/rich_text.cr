@@ -6,12 +6,14 @@ module Garnet::UI
     getter size : Float32
     getter color : Garnet::Color
     getter align : Text::TextAlign
+    property msdf_atlas : Text::MsdfAtlas | MsdfAtlasCache | Nil
     @cache = {} of Float32 => Text::RichParagraph
-    @drawings = {} of Tuple(Float32, Garnet::Color) => Graphics::Drawing
+    @drawings = {} of Tuple(Float32, Garnet::Color, UInt64) => Graphics::Drawing
 
     def initialize(spans : Indexable(Text::RichSpan), fonts : Text::RichFontSet | Text::FontFamily,
                    size : Number = 18, @color : Garnet::Color = Garnet::Color::WHITE,
-                   @align : Text::TextAlign = Text::TextAlign::Start)
+                   @align : Text::TextAlign = Text::TextAlign::Start,
+                   @msdf_atlas : Text::MsdfAtlas | MsdfAtlasCache | Nil = nil)
       @spans = spans.to_a
       @fonts = fonts.is_a?(Text::RichFontSet) ? fonts : Text::RichFontSet.new(fonts)
       @size = size.to_f32
@@ -20,9 +22,10 @@ module Garnet::UI
 
     def self.markup(text : String, fonts : Text::RichFontSet | Text::FontFamily,
                     size : Number = 18, color : Garnet::Color = Garnet::Color::WHITE,
-                    align : Text::TextAlign = Text::TextAlign::Start) : self
+                    align : Text::TextAlign = Text::TextAlign::Start,
+                    msdf_atlas : Text::MsdfAtlas | MsdfAtlasCache | Nil = nil) : self
       font_set = fonts.is_a?(Text::RichFontSet) ? fonts : Text::RichFontSet.new(fonts)
-      new(Text::RichText.parse_markup(text, font_set.icons), font_set, size, color, align)
+      new(Text::RichText.parse_markup(text, font_set.icons), font_set, size, color, align, msdf_atlas)
     end
 
     def plain_text : String
@@ -39,11 +42,110 @@ module Garnet::UI
     end
 
     def drawing(width : Float32, paint : Garnet::Color = @color,
-                link_color : Garnet::Color = Garnet::Color.new(0.25_f32, 0.55_f32, 0.95_f32, 1_f32)) : Graphics::Drawing
+                link_color : Garnet::Color = Garnet::Color.new(0.25_f32, 0.55_f32, 0.95_f32, 1_f32),
+                *, msdf_atlas : Text::MsdfAtlas | MsdfAtlasCache | Nil = nil) : Graphics::Drawing
       width = {width, 0.001_f32}.max
-      key = {width, paint}
+      source = msdf_atlas || @msdf_atlas
+      atlas_id = source ? source.object_id : 0_u64
+      key = {width, paint, atlas_id}
       @drawings.clear if @drawings.size >= 8 && !@drawings.has_key?(key)
-      @drawings[key] ||= paragraph(width).drawing(paint, link_color)
+      @drawings[key] ||= if source
+                           msdf_rich_drawing(paragraph(width), paint, link_color, source)
+                         else
+                           paragraph(width).drawing(paint, link_color)
+                         end
+    end
+
+    private def msdf_rich_drawing(para : Text::RichParagraph, default_color : Garnet::Color,
+                                  link_color : Garnet::Color,
+                                  source : Text::MsdfAtlas | MsdfAtlasCache) : Graphics::Drawing
+      Graphics::Drawing.record do |canvas|
+        lines = para.lines
+        lines.each do |line|
+          line.runs.each do |positioned|
+            draw_msdf_run(canvas, positioned, default_color, link_color, source)
+          end
+        end
+      end
+    end
+
+    private def draw_msdf_run(canvas : Graphics::Recorder, positioned : Text::RichPositionedRun,
+                              default_color : Garnet::Color, link_color : Garnet::Color,
+                              source : Text::MsdfAtlas | MsdfAtlasCache) : Nil
+      span = positioned.span
+      color = span.style.color || (span.style.link ? link_color : default_color)
+      if icon = span.icon
+        draw_rich_icon(canvas, positioned, icon, span.icon_color || color)
+      elsif run = positioned.run
+        draw_msdf_glyphs(canvas, positioned, run, color, source)
+      end
+      draw_rich_decorations(canvas, positioned, color)
+    end
+
+    private def draw_rich_icon(canvas : Graphics::Recorder, positioned : Text::RichPositionedRun,
+                               path : Vector::Path, color : Garnet::Color) : Nil
+      bounds = path.bounds || return
+      bx, by, br, bb = bounds.map(&.to_f32)
+      bw, bh = br - bx, bb - by
+      return unless bw > 0 && bh > 0
+      target = positioned.width
+      scale = {target / bw, target / bh}.min
+      icon_y = positioned.baseline - target * 0.85_f32
+      canvas.save do
+        canvas.translate(positioned.x + (target - bw * scale) * 0.5_f32, icon_y + (target - bh * scale) * 0.5_f32)
+        canvas.scale(scale, scale)
+        canvas.translate(-bx, -by)
+        canvas.fill(path, color)
+      end
+    end
+
+    private def draw_msdf_glyphs(canvas : Graphics::Recorder, positioned : Text::RichPositionedRun,
+                                 run : Text::GlyphRun, color : Garnet::Color,
+                                 source : Text::MsdfAtlas | MsdfAtlasCache) : Nil
+      atlas = case source
+              when MsdfAtlasCache  then source[run.font]
+              when Text::MsdfAtlas then source.font.same?(run.font) ? source : nil
+              end
+      canvas.save do
+        canvas.translate(positioned.x, positioned.baseline)
+        if positioned.synthetic_italic?
+          canvas.transform(Garnet::Math::Mat4.new(StaticArray[
+            1_f32, 0_f32, 0_f32, 0_f32,
+            -0.22_f32, 1_f32, 0_f32, 0_f32,
+            0_f32, 0_f32, 1_f32, 0_f32,
+            0_f32, 0_f32, 0_f32, 1_f32,
+          ]))
+        end
+        if atlas
+          msdf = run.msdf_drawing(atlas, color)
+          canvas.draw(msdf)
+          if positioned.synthetic_bold?
+            canvas.translate(positioned.size * 0.045_f32, 0_f32)
+            canvas.draw(msdf)
+          end
+        else
+          prim = run.primitive(color)
+          canvas.draw(prim)
+          if positioned.synthetic_bold?
+            canvas.translate(positioned.size * 0.045_f32, 0_f32)
+            canvas.draw(prim)
+          end
+        end
+      end
+    end
+
+    private def draw_rich_decorations(canvas : Graphics::Recorder, positioned : Text::RichPositionedRun,
+                                      color : Garnet::Color) : Nil
+      return if positioned.width <= 0
+      thickness = {positioned.size * 0.07_f32, 1_f32}.max
+      if positioned.span.style.underline?
+        y = positioned.baseline + thickness * 1.3_f32
+        canvas.fill(Vector::Path.build { |pen| pen.rect(positioned.x, y, positioned.width, thickness) }, color)
+      end
+      if positioned.span.style.strikethrough?
+        y = positioned.baseline - positioned.ascent * 0.35_f32
+        canvas.fill(Vector::Path.build { |pen| pen.rect(positioned.x, y, positioned.width, thickness) }, color)
+      end
     end
 
     def link_at(local_x : Float32, local_y : Float32, width : Float32) : String?
