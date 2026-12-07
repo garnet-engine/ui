@@ -27,40 +27,192 @@ module Garnet::UI
     end
   end
 
-  module Widgets
-    # A dialog that filters *actions* by the words typed in its search
-    # field. Open it by writing `Shown.new(true)` to the returned dialog;
-    # running an action closes it.
-    def self.command_palette(root : Entity, actions : Indexable(MenuAction),
-                             family : Text::FontFamily, *, width = 400_f32, height = 310_f32) : Entity
-      node = dialog(root, width, height, label: "Command palette")
-      field = TextField.new("", family)
-      search = text_field(field)
-      search << Semantics.new(:text_field, "Search commands")
-      results = scroll_view(Layout::Style.new(grow: 1_f32, basis: Layout::Length.points(0_f32)))
-      node << search
-      node << results
-      items = actions.map do |action|
-        item = button(action.label, control_style.with_enabled(action.enabled))
+  # Keyboard navigation hook attached to a command palette's search field so
+  # arrows, page keys, Tab/Shift+Tab, and Enter drive the result list while
+  # typing continues to filter.
+  struct CommandPaletteControl < Garnet::Component
+    getter on_move : Proc(Int32, Bool, Nil)
+    getter on_activate : Proc(Nil)
+
+    def initialize(@on_move, @on_activate)
+    end
+
+    def move(delta : Int32, *, wrap : Bool = true) : Nil
+      @on_move.call(delta, wrap)
+    end
+
+    def activate : Nil
+      @on_activate.call
+    end
+  end
+
+  private class CommandPaletteState
+    ROW_HEIGHT = 28_f32
+    ROW_GAP    =  2_f32
+    ROW_STEP   = ROW_HEIGHT + ROW_GAP
+
+    private record Entry, entity : Entity, action : MenuAction, needle : String
+
+    @entries : Array(Entry)
+    @visible : Array(Entry)
+    @selected : Int32? = nil
+    @last_revision : UInt64 = UInt64::MAX
+
+    def initialize(@dialog : Entity, @results : Entity, @buffer : TextBuffer,
+                   actions : Indexable(MenuAction), @fallback_height : Float32)
+      @entries = actions.map do |action|
+        item_style = Style.new(
+          layout: Layout::Style.new(height: Layout::Length.points(ROW_HEIGHT), padding: 4_f32, shrink: 0_f32, min_width: 0_f32),
+          clip: true,
+          enabled: action.enabled,
+        )
+        item = Widgets.button(action.label, item_style)
         item << MenuItem.new
         item << Semantics.new(:menu_item)
         item[Interactive].state.on(:click) do |event|
           event.defer do
-            node << Shown.new(false)
+            @dialog << Shown.new(false)
             action.run.call
           end
         end
-        results << item
-        {item, action.label.text.downcase}
+        @results << item
+        Entry.new(item, action, action.label.text.downcase)
       end
+      @visible = [] of Entry
+      sync(reset_scroll: true)
+    end
+
+    def reset : Nil
+      @buffer.replace_all("")
+      @last_revision = UInt64::MAX
+      sync(reset_scroll: true)
+    end
+
+    def sync(*, reset_scroll : Bool = false) : Nil
+      rev = @buffer.revision
+      return if rev == @last_revision && !reset_scroll
+      @last_revision = rev
+      tokens = @buffer.text.downcase.split
+      @visible.clear
+      @entries.each do |entry|
+        matches = tokens.all? { |token| entry.needle.includes?(token) }
+        entry.entity << entry.entity[Style].with_display(matches)
+        @visible << entry if matches
+      end
+      @selected = @visible.index(&.action.enabled) || (@visible.empty? ? nil : 0)
+      @results[Scroll].position.offset = 0_f32
+      apply_selection
+    end
+
+    def move(delta : Int32, wrap : Bool) : Nil
+      sync
+      return if @visible.empty?
+      step = delta >= 0 ? 1 : -1
+      count = delta.abs
+      current = @selected || (step > 0 ? -1 : @visible.size)
+      if count == 1
+        @selected = step_enabled(current, step, wrap)
+      else
+        target = (current + delta).clamp(0, @visible.size - 1)
+        @selected = nearest_enabled(target, step)
+      end
+      apply_selection
+      scroll_selected_into_view
+    end
+
+    def activate : Nil
+      sync
+      idx = @selected || return
+      entry = @visible[idx]? || return
+      return unless entry.action.enabled
+      @dialog << Shown.new(false)
+      entry.action.run.call
+    end
+
+    private def step_enabled(start : Int32, step : Int32, wrap : Bool) : Int32?
+      size = @visible.size
+      idx = start
+      size.times do
+        candidate = idx + step
+        if wrap
+          candidate %= size
+        elsif candidate < 0 || candidate >= size
+          break
+        end
+        return candidate if @visible[candidate].action.enabled
+        idx = candidate
+      end
+      @selected
+    end
+
+    private def nearest_enabled(target : Int32, step : Int32) : Int32?
+      return target if @visible[target].action.enabled
+      step_enabled(target, step, false) || step_enabled(target, -step, false) || @selected
+    end
+
+    private def apply_selection : Nil
+      active = @selected.try { |idx| @visible[idx]?.try(&.entity) }
+      @entries.each { |entry| StateSystem.mark(entry.entity, Current, entry.entity.same?(active)) }
+    end
+
+    private def scroll_selected_into_view : Nil
+      idx = @selected || return
+      top = idx * ROW_STEP
+      bottom = top + ROW_HEIGHT
+      view_h = @results[Bounds]?.try(&.rect).try(&.height) || @fallback_height
+      return unless view_h > 0_f32
+      scroll = @results[Scroll].position
+      if top < scroll.offset
+        scroll.offset = top
+      elsif bottom > scroll.offset + view_h
+        scroll.offset = bottom - view_h
+      end
+    end
+  end
+
+  module Widgets
+    # A dialog that filters *actions* by the words typed in its search
+    # field. Open it by writing `Shown.new(true)` to the returned dialog;
+    # running an action closes it. Supports keyboard navigation with Up/Down,
+    # PageUp/PageDown, Tab/Shift+Tab, Enter, and Escape.
+    def self.command_palette(root : Entity, actions : Indexable(MenuAction),
+                             family : Text::FontFamily, *, width = 400_f32, height = 310_f32) : Entity
+      node = dialog(root, width, height, label: "Command palette")
+      node << Style.new(layout: Layout::Style.new(
+        width: Layout::Length.points(width),
+        height: Layout::Length.points(height),
+        absolute: true,
+        padding: 8_f32,
+        gap: 6_f32,
+      ))
+      field = TextField.new("", family)
+      search = text_field(field, Style.new(
+        layout: Layout::Style.new(height: Layout::Length.points(36_f32), padding: 8_f32, shrink: 0_f32),
+        clip: true,
+      ))
+      search << Semantics.new(:text_field, "Search commands")
+      results = scroll_view(Layout::Style.new(
+        grow: 1_f32,
+        min_height: 0_f32,
+        min_width: 0_f32,
+        basis: Layout::Length.points(0_f32),
+        gap: CommandPaletteState::ROW_GAP,
+      ))
+      results << Bounds.new
+      node << search
+      node << results
       buffer = field.buffer
-      UI.bind(results, Bind.apply(-> { buffer.text }, -> { buffer.revision }) do |list, text|
-        tokens = text.downcase.split
-        items.each { |(item, title)| item << item[Style].with_display(tokens.all? { |token| title.includes?(token) }) }
-        list[Scroll].position.offset = 0_f32
+      fallback_height = {height - 58_f32, CommandPaletteState::ROW_HEIGHT}.max
+      state = CommandPaletteState.new(node, results, buffer, actions, fallback_height)
+      search << CommandPaletteControl.new(
+        ->(delta : Int32, wrap : Bool) { state.move(delta, wrap) },
+        -> { state.activate },
+      )
+      UI.bind(results, Bind.apply(-> { buffer.text }, -> { buffer.revision }) do |_, _|
+        state.sync
       end)
       UI.bind(search, Bind.apply(-> { node[Shown]?.try(&.value) || false }) do |_, visible|
-        buffer.replace_all("") if visible
+        state.reset if visible
       end)
       node
     end

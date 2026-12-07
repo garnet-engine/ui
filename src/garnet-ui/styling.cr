@@ -233,9 +233,156 @@ module Garnet::UI
       end
     end
 
+    private module BoxMeshCache
+      alias FillKey = Tuple(Int32, Int32, Int32, Int32, Int32, Int32)
+      alias BorderKey = Tuple(Int32, Int32, Int32, Int32, Int32, Int32, Int32)
+
+      MAX_ENTRIES = 512
+
+      @@fills = {} of FillKey => Graphics::Mesh
+      @@borders = {} of BorderKey => Graphics::Mesh
+
+      def self.fill(width : Float32, height : Float32, corners : Corners) : Graphics::Mesh
+        tl, tr, br, bl = BoxStyle.fit_corners(corners, width, height)
+        key = {q(width), q(height), q(tl), q(tr), q(br), q(bl)}
+        if cached = @@fills[key]?
+          return cached
+        end
+        @@fills.clear if @@fills.size >= MAX_ENTRIES
+        @@fills[key] = build_fill(width, height, {tl, tr, br, bl})
+      end
+
+      def self.border(width : Float32, height : Float32, corners : Corners, inset : Float32) : Graphics::Mesh
+        inside_w = width - 2_f32 * inset
+        inside_h = height - 2_f32 * inset
+        return fill(width, height, corners) unless inside_w > 0_f32 && inside_h > 0_f32
+        tl, tr, br, bl = corners
+        key = {q(width), q(height), q(tl), q(tr), q(br), q(bl), q(inset)}
+        if cached = @@borders[key]?
+          return cached
+        end
+        @@borders.clear if @@borders.size >= MAX_ENTRIES
+        @@borders[key] = build_border(width, height, corners, inset)
+      end
+
+      private def self.q(value : Float32) : Int32
+        (value * 4_f32).round.to_i32
+      end
+
+      private def self.arc_segments(radius : Float32) : Int32
+        return 0 if radius <= 0.01_f32
+        (radius * 0.75_f32).ceil.to_i32.clamp(4, 16)
+      end
+
+      private def self.append_corner(positions : Array(Float32), cx : Float32, cy : Float32,
+                                     radius : Float32, a0 : Float64, a1 : Float64) : Nil
+        segs = arc_segments(radius)
+        if segs == 0
+          positions << cx << cy
+          return
+        end
+        step = (a1 - a0) / segs
+        (segs + 1).times do |idx|
+          angle = a0 + step * idx
+          positions << (cx + ::Math.cos(angle) * radius).to_f32
+          positions << (cy + ::Math.sin(angle) * radius).to_f32
+        end
+      end
+
+      private def self.build_fill(width : Float32, height : Float32, corners : Corners) : Graphics::Mesh
+        tl, tr, br, bl = corners
+        half_pi = ::Math::PI * 0.5
+        positions = Array(Float32).new(80)
+        positions << (width * 0.5_f32) << (height * 0.5_f32)
+        append_corner(positions, width - tr, tr, tr, -half_pi, 0.0)
+        append_corner(positions, width - br, height - br, br, 0.0, half_pi)
+        append_corner(positions, bl, height - bl, bl, half_pi, ::Math::PI)
+        append_corner(positions, tl, tl, tl, ::Math::PI, half_pi * 3.0)
+        count = positions.size // 2 - 1
+        indices = Array(UInt32).new(count * 3)
+        count.times do |idx|
+          a = (idx + 1).to_u32
+          b = (idx + 1 == count ? 1 : idx + 2).to_u32
+          indices << 0_u32 << a << b
+        end
+        mesh_from(positions, indices)
+      end
+
+      private def self.append_ring_corner(positions : Array(Float32),
+                                          ocx : Float32, ocy : Float32, orad : Float32,
+                                          icx : Float32, icy : Float32, irad : Float32,
+                                          a0 : Float64, a1 : Float64) : Nil
+        segs = arc_segments(orad)
+        if segs == 0
+          positions << ocx << ocy << icx << icy
+          return
+        end
+        step = (a1 - a0) / segs
+        (segs + 1).times do |idx|
+          angle = a0 + step * idx
+          cos = ::Math.cos(angle)
+          sin = ::Math.sin(angle)
+          positions << (ocx + cos * orad).to_f32 << (ocy + sin * orad).to_f32
+          if irad > 0.01_f32
+            positions << (icx + cos * irad).to_f32 << (icy + sin * irad).to_f32
+          else
+            positions << icx << icy
+          end
+        end
+      end
+
+      private def self.build_border(width : Float32, height : Float32, corners : Corners, inset : Float32) : Graphics::Mesh
+        tl, tr, br, bl = corners
+        itl = {tl - inset, 0_f32}.max
+        itr = {tr - inset, 0_f32}.max
+        ibr = {br - inset, 0_f32}.max
+        ibl = {bl - inset, 0_f32}.max
+        half_pi = ::Math::PI * 0.5
+        positions = Array(Float32).new(160)
+        append_ring_corner(positions, width - tr, tr, tr, width - inset - itr, inset + itr, itr, -half_pi, 0.0)
+        append_ring_corner(positions, width - br, height - br, br, width - inset - ibr, height - inset - ibr, ibr, 0.0, half_pi)
+        append_ring_corner(positions, bl, height - bl, bl, inset + ibl, height - inset - ibl, ibl, half_pi, ::Math::PI)
+        append_ring_corner(positions, tl, tl, tl, inset + itl, inset + itl, itl, ::Math::PI, half_pi * 3.0)
+        pairs = positions.size // 4
+        indices = Array(UInt32).new(pairs * 6)
+        pairs.times do |idx|
+          nxt = idx + 1 == pairs ? 0 : idx + 1
+          o0 = (idx * 2).to_u32
+          i0 = o0 + 1_u32
+          o1 = (nxt * 2).to_u32
+          i1 = o1 + 1_u32
+          indices << o0 << o1 << i0 << o1 << i1 << i0
+        end
+        mesh_from(positions, indices)
+      end
+
+      private def self.mesh_from(positions : Array(Float32), indices : Array(UInt32)) : Graphics::Mesh
+        Graphics::Mesh.new(
+          Graphics::Stream(Float32).new(positions),
+          Graphics::Stream(Float32).new(Array(Float32).new(positions.size, 0_f32)),
+          Graphics::Stream(UInt32).new(indices))
+      end
+    end
+
+    private def fill_rect(canvas, x : Float32, y : Float32, width : Float32, height : Float32, color : Garnet::Color) : Nil
+      return unless width > 0_f32 && height > 0_f32
+      canvas.save do
+        canvas.translate(x, y) if x != 0_f32 || y != 0_f32
+        canvas.scale(width, height)
+        canvas.draw_mesh(Graphics::Drawing::QUAD,
+          Graphics::Material.new(Graphics::TextureRegion.new(Graphics::Drawing.white), tint: color))
+      end
+    end
+
+    private def draw_solid_mesh(canvas, mesh : Graphics::Mesh, color : Garnet::Color) : Nil
+      canvas.draw_mesh(mesh,
+        Graphics::Material.new(Graphics::TextureRegion.new(Graphics::Drawing.white), tint: color))
+    end
+
     private def paint_box(canvas, width, height, theme, background)
-      outer = shape(width, height)
+      outer : Vector::Path? = nil
       if shadow = @shadow
+        outer ||= shape(width, height)
         chain = Graphics::EffectChain.new([shadow.blur] of Graphics::ImageEffect)
         canvas.save do
           canvas.translate(shadow.x, shadow.y)
@@ -243,6 +390,7 @@ module Garnet::UI
         end
       end
       if (outline = @outline) && outline.width > 0
+        outer ||= shape(width, height)
         inset = outline.width
         hole = Graphics::Drawing.record { |drawing| drawing.fill(outer, Garnet::Color::WHITE) }
         canvas.layer(mask: hole, inverted: true) do
@@ -254,7 +402,17 @@ module Garnet::UI
         tint = resolved.is_a?(Garnet::Color) ? resolved : Garnet::Color::WHITE
         canvas.draw_nine_patch(patch, width, height, tint: tint)
       elsif fill = @fill || background
-        canvas.fill(outer, theme.resolve(fill))
+        resolved = theme.resolve(fill)
+        if resolved.is_a?(Garnet::Color)
+          if corners == SQUARE
+            fill_rect(canvas, 0_f32, 0_f32, width, height, resolved)
+          else
+            draw_solid_mesh(canvas, BoxMeshCache.fill(width, height, corners), resolved)
+          end
+        else
+          outer ||= shape(width, height)
+          canvas.fill(outer, resolved)
+        end
       end
       return if @borders.all?(&.nil?)
 
@@ -264,11 +422,11 @@ module Garnet::UI
       if (border = @borders[0]) && @borders.all? { |side| side == border }
         return if paint_uniform_border(canvas, width, height, border, theme)
       end
-      if corners == SQUARE && @borders.count { |side| side && side.width > 0_f32 } == 1
-        paint_square_edge(canvas, width, height, theme)
-        return
+      if @borders.count { |side| side && side.width > 0_f32 } == 1
+        return if paint_single_edge(canvas, width, height, theme)
       end
 
+      outer ||= shape(width, height)
       top, right, bottom, left = @borders.map { |side| side.try(&.width) || 0_f32 }
       inside_w, inside_h = width - left - right, height - top - bottom
       hole = if inside_w > 0 && inside_h > 0
@@ -300,6 +458,11 @@ module Garnet::UI
     private def paint_uniform_border(canvas, width, height, border, theme) : Bool
       inset = border.width
       return true unless inset > 0_f32
+      resolved = theme.resolve(border.paint)
+      if corners == SQUARE && resolved.is_a?(Garnet::Color)
+        paint_square_uniform_border(canvas, width, height, inset, resolved)
+        return true
+      end
       inside_w, inside_h = width - 2_f32 * inset, height - 2_f32 * inset
       inner = if inside_w > 0_f32 && inside_h > 0_f32
                 corners.map { |corner| {corner - inset, 0_f32}.max }
@@ -308,6 +471,10 @@ module Garnet::UI
       # outer one. Keep the masked path for those boxes.
       return false if inner && (self.class.fit_corners(corners, width, height) != corners ||
                       self.class.fit_corners(inner, inside_w, inside_h) != inner)
+      if resolved.is_a?(Garnet::Color)
+        draw_solid_mesh(canvas, BoxMeshCache.border(width, height, corners, inset), resolved)
+        return true
+      end
       key = {width, height, corners[0], corners[1], corners[2], corners[3], inset}
       path = @@path_cache_lock.synchronize { @@border_cache[key]? }
       unless path
@@ -320,8 +487,53 @@ module Garnet::UI
           @@border_cache[key] ||= built
         end
       end
-      canvas.fill(path, theme.resolve(border.paint), :even_odd)
+      canvas.fill(path, resolved, :even_odd)
       true
+    end
+
+    private def paint_square_uniform_border(canvas, width : Float32, height : Float32, inset : Float32, color : Garnet::Color) : Nil
+      if width <= 2_f32 * inset || height <= 2_f32 * inset
+        fill_rect(canvas, 0_f32, 0_f32, width, height, color)
+        return
+      end
+      mid_h = height - 2_f32 * inset
+      fill_rect(canvas, 0_f32, 0_f32, width, inset, color)
+      fill_rect(canvas, 0_f32, height - inset, width, inset, color)
+      fill_rect(canvas, 0_f32, inset, inset, mid_h, color)
+      fill_rect(canvas, width - inset, inset, inset, mid_h, color)
+    end
+
+    private def paint_single_edge(canvas, width : Float32, height : Float32, theme : Theme) : Bool
+      @borders.each_with_index do |border, side|
+        next unless border && border.width > 0_f32
+        resolved = theme.resolve(border.paint)
+        if resolved.is_a?(Garnet::Color) && flat_side?(side)
+          bw = border.width
+          case side
+          when 0 then fill_rect(canvas, 0_f32, 0_f32, width, {bw, height}.min, resolved)
+          when 1 then fill_rect(canvas, {width - bw, 0_f32}.max, 0_f32, {bw, width}.min, height, resolved)
+          when 2 then fill_rect(canvas, 0_f32, {height - bw, 0_f32}.max, width, {bw, height}.min, resolved)
+          when 3 then fill_rect(canvas, 0_f32, 0_f32, {bw, width}.min, height, resolved)
+          end
+          return true
+        end
+        if corners == SQUARE
+          paint_square_edge(canvas, width, height, theme)
+          return true
+        end
+      end
+      false
+    end
+
+    private def flat_side?(side : Int32) : Bool
+      tl, tr, br, bl = corners
+      case side
+      when 0 then tl == 0_f32 && tr == 0_f32
+      when 1 then tr == 0_f32 && br == 0_f32
+      when 2 then bl == 0_f32 && br == 0_f32
+      when 3 then tl == 0_f32 && bl == 0_f32
+      else        false
+      end
     end
 
     private def paint_square_edge(canvas, width, height, theme)

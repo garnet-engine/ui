@@ -5,22 +5,53 @@ module Garnet::UI
   # A transformed rectangle, shared by hit testing and ancestor clipping.
   class Region
     getter entity : Entity, matrix : Garnet::Math::Mat4, width : Float32, height : Float32
-    @path : Array(Entity)
+    @path : Array(Entity)?
+    @parent : Region?
     @clips : Array(Region)
     getter? eligible : Bool
     protected getter interaction : Interaction?
     protected getter text_field : TextFieldFrame?
+    protected getter raw_clips : Array(Region)
 
     def initialize(@entity, @matrix, @width, @height, path : Array(Entity), clips : Array(Region), @eligible, @text_field = nil,
-                   corners : Corners = BoxStyle::SQUARE)
+                   corners : Corners = BoxStyle::SQUARE, *, copy : Bool = true)
       @corners = BoxStyle.fit_corners(corners, @width, @height)
-      @path = path.dup
-      @clips = clips.dup
+      @path = copy ? path.dup : path
+      @parent = nil
+      @clips = copy ? clips.dup : clips
+      @raw_clips = @clips
       @interaction = @entity[Interactive]?.try(&.state)
     end
 
+    protected def initialize(@entity, @matrix, @width, @height, parent : Region?, clips : Array(Region), @eligible, @text_field = nil,
+                             corners : Corners = BoxStyle::SQUARE)
+      @corners = BoxStyle.fit_corners(corners, @width, @height)
+      @path = nil
+      @parent = parent
+      @clips = clips
+      @raw_clips = @clips
+      @interaction = @entity[Interactive]?.try(&.state)
+    end
+
+    protected def raw_path : Array(Entity)
+      @path ||= begin
+        chain = [] of Entity
+        cur : Region? = self
+        while r = cur
+          chain << r.entity
+          cur = r.parent_region
+        end
+        chain.reverse!
+        chain
+      end
+    end
+
+    protected def parent_region : Region?
+      @parent
+    end
+
     def path : Array(Entity)
-      @path.dup
+      raw_path.dup
     end
 
     def clips : Array(Region)
@@ -69,6 +100,8 @@ module Garnet::UI
     getter drawing : Graphics::Drawing
     getter width : Float32, height : Float32
     protected getter entries : Array(Region)
+    protected getter interactive_regions : Array(Region)
+    protected getter eligible_interactive_regions : Array(Region)
     protected getter root : Entity
     protected getter modal : Entity?
     # The `Attention` decorations drawn over the UI, already part of `#drawing`.
@@ -78,12 +111,30 @@ module Garnet::UI
     getter elements : Array(Tuple(Entity, String, UInt64?, Layout::Rect))
     # Every element with a `Badge` (visible or not), with its current fingerprint.
     getter badges : Array(Tuple(Entity, Badge, UInt64))
+    @by_entity : Hash(Entity, Region)?
 
     def initialize(@root, @drawing, @entries, @boxes : Hash(Entity, Layout::Rect), @width, @height,
                    @scroll_limits = {} of Entity => Float32, @accessibility = [] of AccessibilityNode,
                    @modal : Entity? = nil, @decorations : Graphics::Drawing? = nil,
                    @elements = [] of Tuple(Entity, String, UInt64?, Layout::Rect),
                    @badges = [] of Tuple(Entity, Badge, UInt64))
+      @interactive_regions = [] of Region
+      @eligible_interactive_regions = [] of Region
+      @entries.each do |region|
+        if region.interaction
+          @interactive_regions << region
+          @eligible_interactive_regions << region if region.eligible?
+        end
+      end
+    end
+
+    protected def region_for(entity : Entity) : Region?
+      map = @by_entity ||= begin
+        index = Hash(Entity, Region).new(initial_capacity: @entries.size)
+        @entries.each { |region| index[region.entity] = region }
+        index
+      end
+      map[entity]?
     end
 
     # Returns the layout box for *entity*, raising `KeyError` if it is absent.
@@ -109,7 +160,7 @@ module Garnet::UI
 
     protected def self.clipped_bounds(region : Region, width : Float32, height : Float32) : Layout::Rect?
       left, top, right, bottom = 0_f32, 0_f32, width, height
-      region.clips.each do |clip|
+      region.raw_clips.each do |clip|
         bounds = clip.bounds
         left, top = {left, bounds.x}.max, {top, bounds.y}.max
         right, bottom = {right, bounds.x + bounds.width}.min, {bottom, bounds.y + bounds.height}.min
@@ -126,24 +177,30 @@ module Garnet::UI
     end
 
     protected def valid?(region : Region) : Bool
-      return false unless live_path?(region)
+      return false unless region.eligible?
+      expected = region.interaction
+      return false if expected.nil? || expected.closed?
       state = region.entity[Interactive]?.try(&.state)
+      return false unless state && state.same?(expected)
       edit = region.entity[Editable]?.try(&.field)
-      !!state && state.same?(region.interaction) && !state.closed? && edit.same?(region.text_field.try(&.field))
+      return false unless edit.same?(region.text_field.try(&.field))
+      live_path?(region)
     end
 
     private def live_path?(region : Region) : Bool
-      path = region.path
-      return false unless region.eligible? && path.first.same?(root)
+      return false unless region.eligible?
+      path = region.raw_path
+      return false unless path.first.same?(root)
       if modal = @modal
         return false unless path.includes?(modal)
       end
+      in_world = !root.world.nil?
       path.each_with_index do |entity, index|
         style = entity[Style]?
         return false if entity.dead? || !style || !style.visible? || !style.enabled? || !style.layout.display?
         if index > 0
           parent = path[index - 1]
-          if entity.world
+          if in_world && entity.world
             return false unless entity.parent.same?(parent)
           else
             return false unless parent.children.includes?(entity)
@@ -154,13 +211,13 @@ module Garnet::UI
     end
 
     protected def dismissible : Region?
-      entries.reverse_each.find { |region| live_path?(region) && region.entity[Dismissible]? }
+      entries.reverse_each.find { |region| region.eligible? && region.entity[Dismissible]? && live_path?(region) }
     end
 
     protected def scroll_path(x : Float32, y : Float32) : Array(Entity)
       return [] of Entity unless x >= 0 && x < width && y >= 0 && y < height
       entries.reverse_each do |region|
-        if region.contains?(x, y) && region.clips.all?(&.contains?(x, y)) && live_path?(region)
+        if region.eligible? && region.contains?(x, y) && region.raw_clips.all?(&.contains?(x, y)) && live_path?(region)
           return region.path
         end
       end
@@ -169,8 +226,9 @@ module Garnet::UI
 
     protected def hit(x : Float32, y : Float32) : Region?
       return nil unless x >= 0 && x < width && y >= 0 && y < height
-      entries.reverse_each do |region|
-        return region if region.contains?(x, y) && region.clips.all?(&.contains?(x, y)) && valid?(region)
+      @eligible_interactive_regions.reverse_each do |region|
+        next unless region.contains?(x, y) && region.raw_clips.all?(&.contains?(x, y))
+        return region if valid?(region)
       end
       nil
     end
@@ -211,6 +269,28 @@ module Garnet::UI
   # Advance retained state with `#advance`, then generate a frame with `#layout`.
   # Close the root when its UI tree is retired.
   class Root
+    private EMPTY_DRAWING  = Graphics::Drawing.adopt([] of Graphics::DrawingOp)
+    private EMPTY_REGIONS  = [] of Region
+    private EMPTY_ENTITIES = [] of Entity
+
+    private record PictureCacheKey,
+      width : Float32,
+      height : Float32,
+      inset : Float32,
+      background : Garnet::Color?,
+      decoration : BoxStyle?,
+      theme_id : UInt64,
+      art_id : UInt64,
+      rich_id : UInt64,
+      label_id : UInt64,
+      foreground : (Garnet::Color | Symbol)?,
+      icon_path_id : UInt64,
+      icon_paint : Paint?,
+      selected_state : Int8,
+      range_fraction : Float32,
+      progress_fraction : Float32,
+      field_hash : UInt64
+
     getter entity : Entity
     property theme : Theme
     # Optional shared MSDF glyph atlas (or per-font cache) used to render
@@ -222,10 +302,23 @@ module Garnet::UI
     # The frame laid out most recently.
     getter frame : Frame?
     @fading = false
-    @owned = [] of Interaction
-    @scopes = [] of Scope
+    @owned = Set(Interaction).new
+    @owned_scratch = Set(Interaction).new
+    @scopes = Set(Scope).new
+    @advance_pending = [] of Entity
+    @advance_seen = Set(Entity).new
+    @advance_scopes = Set(Scope).new
+    @child_scratch = [] of Array(Entity)
     @clips = {} of Entity => Graphics::Primitive
+    @clip_keys = {} of Entity => Tuple(Float32, Float32, Corners, Bool)
+    @pictures = {} of Entity => Tuple(PictureCacheKey, Graphics::Drawing)
+    @active_scratch = Set(Entity).new
+    @path_stack = [] of Entity
     @bounds = [] of Entity
+    @last_entries_size = 0
+    @last_accessibility_size = 0
+    @last_elements_size = 0
+    @last_badges_size = 0
     @layout_tree = Layout::Tree(Entity).new
     # Extracts each frame's drawing; built once, since it sets up its
     # drawable list on construction.
@@ -259,18 +352,23 @@ module Garnet::UI
       raise Error.new("UI advancement is not reentrant") if @advancing
       @advancing = true
       begin
-        pending = [entity]
-        seen = Set(Entity).new
-        scopes = [] of Scope
+        pending = @advance_pending
+        pending.clear
+        pending << entity
+        seen = @advance_seen
+        seen.clear
+        scopes = @advance_scopes
+        scopes.clear
         until pending.empty?
           node = pending.pop
           next if node.dead? || !seen.add?(node)
           node[Retained]?.try { |retained| scopes << retained.scope }
           node.children.reverse_each { |child| pending << child }
         end
-        (@scopes - scopes).each &.close
-        @scopes = scopes
-        scopes.each &.advance(delta)
+        @scopes.each { |scope| scope.close unless scopes.includes?(scope) }
+        @scopes, @advance_scopes = scopes, @scopes
+        @advance_scopes.clear
+        @scopes.each &.advance(delta)
       ensure
         @advancing = false
       end
@@ -285,11 +383,14 @@ module Garnet::UI
     # `BeforeLayout` callback runs.
     def layout(width : Float32, height : Float32, *, pixel_scale = 0_f32) : Frame
       raise ClosedError.new("UI root is closed") if @closed
-      active = Set(Entity).new
+      active = @active_scratch
+      active.clear
       @layout_tree.begin_sync
       sync_node = uninitialized Proc(Entity, Int32, Nil)
       sync_node = ->(entity : Entity, depth : Int32) do
-        raise ArgumentError.new("UI depth/node limit exceeded") if depth > 64 || active.size >= 10_000
+        if depth > 64 || active.size >= 10_000
+          raise ArgumentError.new("UI depth/node limit exceeded (depth=#{depth}, nodes=#{active.size})")
+        end
         raise ArgumentError.new("UI hierarchy cycle or multiple parents") unless active.add?(entity)
         derive(entity)
         style = entity[Style]? || raise ArgumentError.new("Every UI descendant requires a UI Style")
@@ -301,6 +402,7 @@ module Garnet::UI
           if @clips[entity]?.try(&.same?(clip.primitive))
             entity.delete(Graphics::Components::Clip)
             @clips.delete(entity)
+            @clip_keys.delete(entity)
           else
             raise ArgumentError.new("UI owns rectangle Clip components")
           end
@@ -312,154 +414,328 @@ module Garnet::UI
           live.update(entity, entity[Scroll].position)
         end
         entity[BeforeLayout]?.try(&.callback.call)
-        live_children = entity.children.reject(&.dead?)
+        raw_children = entity.children
+        live_children = if raw_children.empty?
+                          EMPTY_ENTITIES
+                        else
+                          while @child_scratch.size <= depth
+                            @child_scratch << [] of Entity
+                          end
+                          list = @child_scratch[depth]
+                          list.clear
+                          raw_children.each { |child| list << child unless child.dead? }
+                          list
+                        end
         live_children.each { |child| sync_node.call(child, depth + 1) }
         measure = nil.as(Proc(Layout::Constraints, Layout::Size)?)
         measure_key = nil.as(UInt64?)
+        keep_measure = false
         if rich = entity[RichCaption]?.try(&.label)
-          measure = ->(constraints : Layout::Constraints) { rich.measure(constraints) }
           measure_key = rich.object_id
+          if @layout_tree.measure_key?(entity) == measure_key
+            keep_measure = true
+          else
+            measure = ->(constraints : Layout::Constraints) { rich.measure(constraints) }
+          end
         elsif label = entity[Caption]?.try(&.label)
-          measure = ->(constraints : Layout::Constraints) { label.measure(constraints) }
           measure_key = label.object_id
+          if @layout_tree.measure_key?(entity) == measure_key
+            keep_measure = true
+          else
+            measure = ->(constraints : Layout::Constraints) { label.measure(constraints) }
+          end
         end
-        @layout_tree.sync(entity, layout_of(entity, style), live_children, measure, measure_key)
+        @layout_tree.sync(entity, layout_of(entity, style), live_children, measure, measure_key, keep_measure: keep_measure)
         nil
       end
       sync_node.call(entity, 0)
       @layout_tree.prune(active)
-      boxes = @layout_tree.calculate(entity, width, height, pixel_scale: pixel_scale)
-      hidden_overlays = place_overlays(boxes, width, height)
-      entries = [] of Region
-      accessibility = [] of AccessibilityNode
+      raw_boxes = @layout_tree.calculate_view(entity, width, height, pixel_scale: pixel_scale)
+      boxes, hidden_overlays = place_overlays(raw_boxes, width, height)
+      entries = Array(Region).new(@last_entries_size)
+      accessibility = Array(AccessibilityNode).new(@last_accessibility_size)
       scroll_limits = {} of Entity => Float32
       observed_bounds = {} of Entity => Layout::Rect?
-      elements = [] of Tuple(Entity, String, UInt64?, Layout::Rect)
-      badges = [] of Tuple(Entity, Badge, UInt64)
+      elements = Array(Tuple(Entity, String, UInt64?, Layout::Rect)).new(@last_elements_size)
+      badges = Array(Tuple(Entity, Badge, UInt64)).new(@last_badges_size)
       decorated = [] of Tuple(Entity, Layout::Rect)
       modal = nil.as(Entity?)
-      publish = uninitialized Proc(Entity, Garnet::Math::Mat4, Array(Entity), Array(Region), Bool, Bool, Float32, Nil)
-      publish = ->(entity : Entity, parent : Garnet::Math::Mat4, path : Array(Entity), clips : Array(Region), visible : Bool, enabled : Bool, parent_scroll : Float32) do
+      path_stack = @path_stack
+      path_stack.clear
+      publish = uninitialized Proc(Entity, Region?, Garnet::Math::Mat4, Array(Region), Bool, Bool, Float32, Nil)
+      publish = ->(entity : Entity, parent_region : Region?, parent : Garnet::Math::Mat4, clips : Array(Region), visible : Bool, enabled : Bool, parent_scroll : Float32) do
         style = entity[Style]
         box = boxes[entity]
         visible = visible && style.visible? && style.layout.display? && !entity.dead? && !hidden_overlays.includes?(entity)
         enabled = enabled && style.enabled?
         check_outputs(entity)
-        entity << Box.new(box)
+        published = entity[Published]?
+        entity << Box.new(box) unless entity[Box]?.try(&.rect) == box
         placement = Scene::Components::Placement.new(box.x, box.y - parent_scroll)
-        entity << placement
-        entity << Scene::Components::Visibility.new(visible)
-        world = parent * placement.matrix *
-                (entity[Scene::Components::Affine]?.try(&.matrix) || Garnet::Math::Mat4.identity) *
-                (entity[Scene::Components::Transform]?.try(&.matrix) || Garnet::Math::Mat4.identity)
-        path = path + [entity]
-        modal = entity if visible && enabled && entity[Modal]?
-        inset = layout_of(entity, style).padding + style.layout.border
-        content_width = box.width - 2 * inset
-        edit = entity[Editable]?.try(&.field)
-        selected = entity[Selected]?
-        range = entity[RangeControl]?
-        progress = entity[ProgressIndicator]?
-        decoration = entity[BoxStyle]?
-        field = edit.try do |editable|
-          focused = entity[Interactive]?.try(&.state.focused?) || false
-          editable.frame({content_width, 1_f32}.max, {box.height - 2 * inset, 1_f32}.max, inset, focused)
-        end
-        region = Region.new(entity, world, box.width, box.height, path, clips, visible && enabled, field, decoration.try(&.corners) || BoxStyle::SQUARE)
-        entries << region
-        if entity[Bounds]?
-          observed_bounds[entity] = visible ? Frame.clipped_bounds(region, width, height) : nil
-        end
-        collect_attention(entity, region, visible, width, height, elements, badges, decorated)
-        if visible && (semantics = entity[Semantics]?) && (bounds = Frame.clipped_bounds(region, width, height))
-          label = semantics.label || entity[Caption]?.try(&.label.text) || entity[RichCaption]?.try(&.label.plain_text)
-          focused = region.interaction.try(&.focused?) || false
-          value = edit.try(&.buffer.text) || entity[TextInputHost]?.try(&.handler.value_text) || entity[KeyInputHost]?.try(&.handler.value_text) || selected.try(&.value(entity)) || range.try(&.value(entity).to_s) || progress.try(&.value(entity))
-          accessibility << AccessibilityNode.new(entity, semantics.role, label, value, bounds, enabled, focused, semantics.test_id)
-        end
-        scroll = entity[Scroll]?
-        if style.clip? || scroll || edit
-          clip = Graphics::RectangleClip.new(box.width, box.height).as(Graphics::Primitive)
-          clip_region = region
-          if decoration && decoration.corners != BoxStyle::SQUARE
-            if style.rounded_clip?
-              clip = Vector::Shape.new(decoration.shape(box.width, box.height), Garnet::Color::WHITE) if box.width > 0 && box.height > 0
+        if !visible
+          hidden_unchanged = published && published.placement == placement && !published.visible && published.drawing.same?(EMPTY_DRAWING)
+          unless hidden_unchanged
+            entity << placement unless published && published.placement == placement
+            entity << Scene::Components::Visibility.new(false) if published.nil? || published.visible
+            entity << Graphics::Components::Picture.new(EMPTY_DRAWING) unless published && published.drawing.same?(EMPTY_DRAWING)
+            entity << Published.new(placement, false, EMPTY_DRAWING)
+          end
+          observed_bounds[entity] = nil if entity[Bounds]?
+          if badge = entity[Badge]?
+            badges << {entity, badge, badge.fingerprint.call}
+          end
+          path_stack.push(entity)
+          if entity[Interactive]?
+            entries << Region.new(entity, Garnet::Math::Mat4.identity, box.width, box.height, path_stack.dup, EMPTY_REGIONS, false, copy: false)
+          end
+          entity.children.each do |child|
+            next if child.dead?
+            publish.call(child, nil, Garnet::Math::Mat4.identity, EMPTY_REGIONS, false, false, 0_f32)
+          end
+          path_stack.pop
+        else
+          entity << placement unless published && published.placement == placement
+          entity << Scene::Components::Visibility.new(true) unless published && published.visible
+          world = parent * placement.matrix
+          if affine = entity[Scene::Components::Affine]?
+            world = world * affine.matrix
+          end
+          if transform = entity[Scene::Components::Transform]?
+            world = world * transform.matrix
+          end
+          path_stack.push(entity)
+          modal = entity if enabled && entity[Modal]?
+          inset = layout_of(entity, style).padding + style.layout.border
+          content_width = box.width - 2 * inset
+          edit = entity[Editable]?.try(&.field)
+          selected = entity[Selected]?
+          range = entity[RangeControl]?
+          progress = entity[ProgressIndicator]?
+          decoration = entity[BoxStyle]?
+          field = edit.try do |editable|
+            focused = entity[Interactive]?.try(&.state.focused?) || false
+            editable.frame({content_width, 1_f32}.max, {box.height - 2 * inset, 1_f32}.max, inset, focused)
+          end
+          region = Region.new(entity, world, box.width, box.height, parent_region, clips, enabled, field,
+            decoration.try(&.corners) || BoxStyle::SQUARE)
+          entries << region
+          if entity[Bounds]?
+            observed_bounds[entity] = Frame.clipped_bounds(region, width, height)
+          end
+          collect_attention(entity, region, true, width, height, elements, badges, decorated)
+          if (semantics = entity[Semantics]?) && (bounds = Frame.clipped_bounds(region, width, height))
+            label = semantics.label || entity[Caption]?.try(&.label.text) || entity[RichCaption]?.try(&.label.plain_text)
+            focused = region.interaction.try(&.focused?) || false
+            value = edit.try(&.buffer.text) || entity[TextInputHost]?.try(&.handler.value_text) || entity[KeyInputHost]?.try(&.handler.value_text) || selected.try(&.value(entity)) || range.try(&.value(entity).to_s) || progress.try(&.value(entity))
+            accessibility << AccessibilityNode.new(entity, semantics.role, label, value, bounds, enabled, focused, semantics.test_id)
+          end
+          scroll = entity[Scroll]?
+          child_clips = clips
+          if style.clip? || scroll || edit
+            clip_region = region
+            corners = decoration ? decoration.corners : BoxStyle::SQUARE
+            rounded_clip = style.rounded_clip? && corners != BoxStyle::SQUARE && box.width > 0 && box.height > 0
+            if decoration && corners != BoxStyle::SQUARE && !style.rounded_clip?
+              clip_region = Region.new(entity, world, box.width, box.height, parent_region, clips, enabled)
+            end
+            clip_key = {box.width, box.height, rounded_clip ? corners : BoxStyle::SQUARE, rounded_clip}
+            existing_clip = @clips[entity]?
+            if existing_clip && @clip_keys[entity]? == clip_key &&
+               entity[Graphics::Components::Clip]?.try(&.primitive.same?(existing_clip))
+              # Reuse unchanged clip primitive without allocating or mutating ECS.
             else
-              clip_region = Region.new(entity, world, box.width, box.height, path, clips, visible && enabled)
+              clip = if rounded_clip
+                       Vector::Shape.new(decoration.not_nil!.shape(box.width, box.height), Garnet::Color::WHITE).as(Graphics::Primitive)
+                     else
+                       Graphics::RectangleClip.new(box.width, box.height).as(Graphics::Primitive)
+                     end
+              entity << Graphics::Components::Clip.new(clip)
+              @clips[entity] = clip
+              @clip_keys[entity] = clip_key
+            end
+            child_clips = Array(Region).new(clips.size + 1)
+            child_clips.concat(clips)
+            child_clips << clip_region
+          end
+          backdrop = entity[CenterOverlay]?.try(&.backdrop)
+          paint = entity[ContentPaint]?
+          art = entity[Picture]?.try(&.drawing)
+          rich = entity[RichCaption]?.try(&.label)
+          label = entity[Caption]?.try(&.label)
+          icon = entity[Icon]?
+          foreground = entity[Foreground]?.try(&.color)
+          cacheable = backdrop.nil? && paint.nil?
+          picture = if cacheable
+                      selected_state = if sel = selected
+                                         checked = sel.checked?(entity)
+                                         sel.switch? ? (checked ? 4_i8 : 3_i8) : (checked ? 2_i8 : 1_i8)
+                                       else
+                                         0_i8
+                                       end
+                      range_fraction = range ? range.fraction(entity) : -1_f32
+                      progress_fraction = progress ? progress.fraction(entity) : -1_f32
+                      field_hash = field ? field.cache_hash : 0_u64
+                      pic_key = PictureCacheKey.new(
+                        box.width, box.height, inset, style.background, decoration, @theme.object_id,
+                        art ? art.object_id : 0_u64,
+                        rich ? rich.object_id : 0_u64,
+                        label ? label.object_id : 0_u64,
+                        foreground,
+                        icon ? icon.path.object_id : 0_u64,
+                        icon ? icon.paint : nil,
+                        selected_state,
+                        range_fraction,
+                        progress_fraction,
+                        field_hash,
+                      )
+                      if (cached_pic = @pictures[entity]?) && cached_pic[0] == pic_key
+                        cached_pic[1]
+                      else
+                        recorded = if decoration.nil? && style.background.nil? && art.nil? && rich.nil? && label.nil? && icon.nil? &&
+                                      selected.nil? && range.nil? && progress.nil? && field.nil?
+                                     EMPTY_DRAWING
+                                   else
+                                     Graphics::Drawing.record do |canvas|
+                                       if decoration
+                                         decoration.paint(canvas, box.width, box.height, theme, style.background)
+                                       elsif color = style.background
+                                         if box.width > 0 && box.height > 0
+                                           canvas.save do
+                                             canvas.scale(box.width, box.height)
+                                             canvas.draw_mesh(Graphics::Drawing::QUAD,
+                                               Graphics::Material.new(Graphics::TextureRegion.new(Graphics::Drawing.white), tint: color))
+                                           end
+                                         end
+                                       end
+                                       if content_width > 0 && box.height > 0 && (art || rich || label || icon || selected || range || progress || field)
+                                         canvas.translate(inset, inset)
+                                         canvas.draw(art) if art
+                                         indicator_width = selected.try { |control| control.draw(canvas, entity, content_width, box.height - 2*inset, theme) } || 0_f32
+                                         canvas.translate(indicator_width, 0_f32) if indicator_width > 0
+                                         if range
+                                           range.draw(canvas, entity, content_width, box.height - 2*inset)
+                                         elsif progress
+                                           progress.draw(canvas, entity, content_width, box.height - 2*inset, theme)
+                                         elsif field
+                                           field.draw(canvas)
+                                         elsif rich
+                                           color = foreground.try { |fg| theme.resolve(fg).as(Garnet::Color) } || rich.color
+                                           link_color = theme.color?(:primary) || Garnet::Color.new(0.25_f32, 0.55_f32, 0.95_f32, 1_f32)
+                                           canvas.draw(rich.drawing({content_width - indicator_width, 1_f32}.max, color, link_color, msdf_atlas: @msdf_atlas))
+                                         elsif label
+                                           color = foreground.try { |fg| theme.resolve(fg).as(Garnet::Color) } || label.color
+                                           canvas.draw(label.drawing({content_width - indicator_width, 1_f32}.max, color, msdf_atlas: @msdf_atlas))
+                                         elsif icon
+                                           icon.draw(canvas, content_width, box.height - 2*inset, theme)
+                                         end
+                                       end
+                                     end
+                                   end
+                        @pictures[entity] = {pic_key, recorded}
+                        recorded
+                      end
+                    else
+                      @pictures.delete(entity)
+                      Graphics::Drawing.record do |canvas|
+                        if backdrop && width > 0 && height > 0
+                          canvas.fill(Vector::Path.build { |pen| pen.rect(-box.x, -box.y, width, height) }, backdrop)
+                        end
+                        if decoration
+                          decoration.paint(canvas, box.width, box.height, theme, style.background)
+                        elsif color = style.background
+                          if box.width > 0 && box.height > 0
+                            canvas.save do
+                              canvas.scale(box.width, box.height)
+                              canvas.draw_mesh(Graphics::Drawing::QUAD,
+                                Graphics::Material.new(Graphics::TextureRegion.new(Graphics::Drawing.white), tint: color))
+                            end
+                          end
+                        end
+                        if content_width > 0 && box.height > 0
+                          canvas.translate(inset, inset)
+                          canvas.draw(art) if art
+                          if paint
+                            canvas.save { paint.draw.call(canvas, content_width, box.height - 2 * inset) }
+                          end
+                          indicator_width = selected.try { |control| control.draw(canvas, entity, content_width, box.height - 2*inset, theme) } || 0_f32
+                          canvas.translate(indicator_width, 0_f32) if indicator_width > 0
+                          if range
+                            range.draw(canvas, entity, content_width, box.height - 2*inset)
+                          elsif progress
+                            progress.draw(canvas, entity, content_width, box.height - 2*inset, theme)
+                          elsif field
+                            field.draw(canvas)
+                          elsif rich
+                            color = foreground.try { |fg| theme.resolve(fg).as(Garnet::Color) } || rich.color
+                            link_color = theme.color?(:primary) || Garnet::Color.new(0.25_f32, 0.55_f32, 0.95_f32, 1_f32)
+                            canvas.draw(rich.drawing({content_width - indicator_width, 1_f32}.max, color, link_color, msdf_atlas: @msdf_atlas))
+                          elsif label
+                            color = foreground.try { |fg| theme.resolve(fg).as(Garnet::Color) } || label.color
+                            canvas.draw(label.drawing({content_width - indicator_width, 1_f32}.max, color, msdf_atlas: @msdf_atlas))
+                          elsif icon
+                            icon.draw(canvas, content_width, box.height - 2*inset, theme)
+                          end
+                        end
+                      end
+                    end
+          unless published && published.drawing.same?(picture)
+            entity << Graphics::Components::Picture.new(picture)
+          end
+          unless published && published.placement == placement && published.visible && published.drawing.same?(picture)
+            entity << Published.new(placement, true, picture)
+          end
+          offset = 0_f32
+          if scroll
+            limit = scroll_extent(entity, boxes)
+            scroll_limits[entity] = limit
+            offset = scroll.position.offset.clamp(0_f32, limit)
+            scroll.position.offset = offset
+          end
+          has_z = false
+          entity.children.each do |child|
+            next if child.dead?
+            if child[Scene::Components::Z]?
+              has_z = true
+              break
             end
           end
-          entity << Graphics::Components::Clip.new(clip)
-          @clips[entity] = clip
-          clips = clips + [clip_region]
-        end
-        picture = Graphics::Drawing.record do |canvas|
-          if (backdrop = entity[CenterOverlay]?.try(&.backdrop)) && width > 0 && height > 0
-            canvas.fill(Vector::Path.build { |pen| pen.rect(-box.x, -box.y, width, height) }, backdrop)
-          end
-          if decoration
-            decoration.paint(canvas, box.width, box.height, theme, style.background)
-          elsif color = style.background
-            if box.width > 0 && box.height > 0
-              canvas.save do
-                canvas.scale(box.width, box.height)
-                canvas.draw_mesh(Graphics::Drawing::QUAD,
-                  Graphics::Material.new(Graphics::TextureRegion.new(Graphics::Drawing.white), tint: color))
-              end
+          if has_z
+            children = entity.children.each_with_index.to_a.reject { |pair| pair[0].dead? }
+            children.sort_by { |pair| {-(pair[0][Scene::Components::Z]?.try(&.z) || 0_f32), pair[1]} }.each do |pair|
+              publish.call(pair[0], region, world, child_clips, true, enabled, offset)
+            end
+          else
+            entity.children.each do |child|
+              next if child.dead?
+              publish.call(child, region, world, child_clips, true, enabled, offset)
             end
           end
-          if content_width > 0 && box.height > 0
-            canvas.translate(inset, inset)
-            if visible && (art = entity[Picture]?.try(&.drawing))
-              canvas.draw(art)
-            end
-            if visible && (paint = entity[ContentPaint]?)
-              canvas.save { paint.draw.call(canvas, content_width, box.height - 2 * inset) }
-            end
-            indicator_width = selected.try { |control| control.draw(canvas, entity, content_width, box.height - 2*inset, theme) } || 0_f32
-            canvas.translate(indicator_width, 0_f32) if indicator_width > 0
-            if range
-              range.draw(canvas, entity, content_width, box.height - 2*inset)
-            elsif progress
-              progress.draw(canvas, entity, content_width, box.height - 2*inset, theme)
-            elsif field
-              field.draw(canvas)
-            elsif rich = entity[RichCaption]?.try(&.label)
-              color = entity[Foreground]?.try { |foreground| theme.resolve(foreground.color).as(Garnet::Color) } || rich.color
-              link_color = theme.color?(:primary) || Garnet::Color.new(0.25_f32, 0.55_f32, 0.95_f32, 1_f32)
-              canvas.draw(rich.drawing({content_width - indicator_width, 1_f32}.max, color, link_color, msdf_atlas: @msdf_atlas))
-            elsif label = entity[Caption]?.try(&.label)
-              color = entity[Foreground]?.try { |foreground| theme.resolve(foreground.color).as(Garnet::Color) } || label.color
-              canvas.draw(label.drawing({content_width - indicator_width, 1_f32}.max, color, msdf_atlas: @msdf_atlas))
-            elsif icon = entity[Icon]?
-              icon.draw(canvas, content_width, box.height - 2*inset, theme)
-            end
-          end
-        end
-        entity << Graphics::Components::Picture.new(picture)
-        entity << Published.new(placement, visible, picture)
-        children = entity.children.each_with_index.to_a.reject { |pair| pair[0].dead? }
-        offset = 0_f32
-        if scroll
-          limit = scroll_extent(entity, boxes)
-          scroll_limits[entity] = limit
-          offset = scroll.position.offset.clamp(0_f32, limit)
-          scroll.position.offset = offset
-        end
-        children.sort_by { |pair| {-(pair[0][Scene::Components::Z]?.try(&.z) || 0_f32), pair[1]} }.each do |pair|
-          publish.call(pair[0], world, path, clips, visible, enabled, offset)
+          path_stack.pop
         end
         nil
       end
-      publish.call(entity, Garnet::Math::Mat4.identity, [] of Entity, [] of Region, true, true, 0_f32)
-      interactions = entries.compact_map(&.interaction)
-      (@owned - interactions).each &.close
-      @owned = interactions
-      scopes = active.compact_map { |member| member[Retained]?.try(&.scope) }
-      (@scopes - scopes).each &.close
-      @scopes = scopes
+      publish.call(entity, nil, Garnet::Math::Mat4.identity, EMPTY_REGIONS, true, true, 0_f32)
+      @last_entries_size = entries.size
+      @last_accessibility_size = accessibility.size
+      @last_elements_size = elements.size
+      @last_badges_size = badges.size
+      interactions = @owned_scratch
+      interactions.clear
+      entries.each { |region| region.interaction.try { |state| interactions << state } }
+      @owned.each { |state| state.close unless interactions.includes?(state) }
+      @owned, @owned_scratch = interactions, @owned
+      @owned_scratch.clear
+      scopes = @advance_scopes
+      scopes.clear
+      active.each { |member| member[Retained]?.try { |retained| scopes << retained.scope } }
+      @scopes.each { |scope| scope.close unless scopes.includes?(scope) }
+      @scopes, @advance_scopes = scopes, @scopes
+      @advance_scopes.clear
       @clips.reject! { |entity, _| !active.includes?(entity) }
+      @clip_keys.reject! { |entity, _| !active.includes?(entity) }
+      @pictures.reject! { |entity, _| !active.includes?(entity) }
       if top = modal
-        allowed = entries.select { |region| region.path.includes?(top) }.map(&.entity).to_set
+        allowed = entries.select { |region| region.raw_path.includes?(top) }.map(&.entity).to_set
         accessibility.select! { |entry| allowed.includes?(entry.entity) }
       end
       drawing = @scene.extract(entity)
@@ -510,7 +786,16 @@ module Garnet::UI
       return unless element || decorates
       return unless visible && (bounds = Frame.clipped_bounds(region, width, height))
       if element
-        fingerprint = entity[Bind]?.try(&.fingerprint) || entity[Fingerprint]?.try(&.value)
+        fingerprint : UInt64? = nil
+        if explicit = entity[Fingerprint]?
+          fingerprint = explicit.value
+        elsif bind = entity[Bind]?
+          fingerprint = bind.fingerprint
+          if bind.user_written?
+            bind.clear_user_written
+            @attention.acknowledge(element.value)
+          end
+        end
         elements << {entity, element.value, fingerprint, bounds}
       end
       decorated << {entity, bounds} if decorates
@@ -583,6 +868,10 @@ module Garnet::UI
       @bounds.each { |observer| Bounds.record(observer, nil) }
       @bounds.clear
       @clips.clear
+      @clip_keys.clear
+      @pictures.clear
+      @active_scratch.clear
+      @path_stack.clear
       @layout_tree.close
       @closed = true
     end

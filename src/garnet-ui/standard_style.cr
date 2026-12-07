@@ -32,11 +32,14 @@ module Garnet::UI
       guide = Garnet::Color.new(0.31_f32, 0.62_f32, 0.88_f32, 0.27_f32)
       UI.stylesheet do
         rule(".Popover", &.box(fill: popover, radius: 6_f32, border: edge))
-        rule(".MenuItem", &.foreground(foreground))
+        rule ".MenuItem" { |style| style.foreground(foreground).box(radius: 4_f32) }
+        rule(".MenuItem:hovered", &.box(fill: accent, radius: 4_f32))
+        rule(".MenuItem:current", &.box(fill: accent, radius: 4_f32, border: Border.new(1_f32, primary)))
+        rule(".MenuItem:disabled", &.foreground(muted))
         rule(".SelectTrigger", &.foreground(foreground))
         rule(".Tooltip", &.box(fill: popover, radius: 4_f32))
         rule(".Toast", &.box(fill: surface, radius: 8_f32, border: edge))
-        rule(".Dialog", &.box(fill: surface, radius: 8_f32))
+        rule(".Dialog", &.box(fill: surface, radius: 8_f32, border: edge))
         rule ".TableHeader" { |style| style.foreground(foreground).box(fill: accent) }
         rule(".TableCell", &.foreground(foreground))
         rule(".Progress", &.box(fill: accent, radius: 999_f32))

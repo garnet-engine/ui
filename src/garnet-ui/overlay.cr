@@ -125,21 +125,45 @@ module Garnet::UI
 
   class Root
     # Root-level portals use the same solved layout and transforms as routing.
-    private def place_overlays(boxes : Hash(Entity, Layout::Rect), width : Float32, height : Float32) : Set(Entity)
+    private EMPTY_HIDDEN_OVERLAYS = Set(Entity).new
+
+    private def place_overlays(boxes : Hash(Entity, Layout::Rect), width : Float32, height : Float32) : Tuple(Hash(Entity, Layout::Rect), Set(Entity))
+      notice_or_center : Array(Entity)? = nil
+      has_anchor = false
+      boxes.each_key do |node|
+        style = node[Style]?
+        next if style && (!style.layout.display? || !style.visible?)
+        if node[NoticeOverlay]? || node[CenterOverlay]?
+          (notice_or_center ||= [] of Entity) << node
+        end
+        has_anchor = true if !has_anchor && node[Anchor]?
+      end
+      return {boxes, EMPTY_HIDDEN_OVERLAYS} unless notice_or_center || has_anchor
+
+      boxes = boxes.dup
       hidden = Set(Entity).new
-      notice_bottom = height - 8_f32
-      boxes.to_a.reverse_each do |node, box|
-        if node[NoticeOverlay]?
-          boxes[node] = Layout::Rect.new({0_f32, width - box.width - 8_f32}.max,
-            {0_f32, notice_bottom - box.height}.max, box.width, box.height)
-          notice_bottom -= box.height + 6_f32
-        elsif node[CenterOverlay]?
-          boxes[node] = Layout::Rect.new({0_f32, (width - box.width)/2}.max,
-            {0_f32, (height - box.height)/2}.max, box.width, box.height)
+      if list = notice_or_center
+        notice_bottom = height - 8_f32
+        list.reverse_each do |node|
+          box = boxes[node]
+          if node[NoticeOverlay]?
+            boxes[node] = Layout::Rect.new({0_f32, width - box.width - 8_f32}.max,
+              {0_f32, notice_bottom - box.height}.max, box.width, box.height)
+            notice_bottom -= box.height + 6_f32
+          elsif node[CenterOverlay]?
+            boxes[node] = Layout::Rect.new({0_f32, (width - box.width)/2}.max,
+              {0_f32, (height - box.height)/2}.max, box.width, box.height)
+          end
         end
       end
-      overlays = boxes.keys.select { |node| node[Anchor]? }
-      return hidden if overlays.empty?
+      return {boxes, hidden} unless has_anchor
+      overlays = [] of Entity
+      boxes.each_key do |node|
+        style = node[Style]?
+        next if style && (!style.layout.display? || !style.visible?)
+        overlays << node if node[Anchor]?
+      end
+      return {boxes, hidden} if overlays.empty?
       parents = {} of Entity => Entity
       boxes.each_key do |node|
         node.children.each { |child| parents[child] = node if boxes.has_key?(child) }
@@ -181,7 +205,7 @@ module Garnet::UI
         matrices[node] = pose.call(parent) * local
       end
       overlays.each { |node| pose.call(node) }
-      hidden
+      {boxes, hidden}
     end
 
     private def scroll_extent(node : Entity, boxes : Hash(Entity, Layout::Rect)) : Float32

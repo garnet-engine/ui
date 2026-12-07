@@ -86,6 +86,61 @@ ensure
   driver.try &.close
 end
 
+it "keeps command palette items inside modal bounds and supports keyboard navigation" do
+  root = WidgetUI::Widgets.panel
+  family = widget_family
+  called = [] of Int32
+  commands = (0...20).map do |idx|
+    WidgetUI::MenuAction.new(
+      WidgetUI::Label.new("Command #{idx} — Long description to verify clipping", family),
+      -> { called << idx; nil },
+      enabled: idx != 1,
+    )
+  end
+  palette = WidgetUI::Widgets.command_palette(root, commands, family, width: 260_f32, height: 180_f32)
+  palette << WidgetUI::Shown.new(true)
+  driver = WidgetUI::TestDriver.new(root, 400_f32, 300_f32)
+
+  dialog_node = driver.frame.accessibility.find!(&.role.dialog?)
+  scroll_node = driver.frame.accessibility.find!(&.role.scroll_view?)
+  dialog_bottom = dialog_node.bounds.y + dialog_node.bounds.height
+  scroll_bottom = scroll_node.bounds.y + scroll_node.bounds.height
+  scroll_bottom.should be <= dialog_bottom + 0.5_f32
+
+  # Every clipped menu item stays strictly within the dialog bounds.
+  driver.frame.accessibility.select(&.role.menu_item?).each do |item|
+    (item.bounds.y + item.bounds.height).should be <= dialog_bottom + 0.5_f32
+    (item.bounds.x + item.bounds.width).should be <= (dialog_node.bounds.x + dialog_node.bounds.width + 0.5_f32)
+  end
+
+  # Down skips disabled item #1 (0 -> 2), then walks down and scrolls the list into view.
+  driver.key(:down)
+  scroll_before = scroll_node.entity[WidgetUI::Scroll].position.offset
+  10.times { driver.key(:down) }
+  scroll_node.entity[WidgetUI::Scroll].position.offset.should be > scroll_before
+  driver.key(:enter)
+  called.should eq([12])
+  palette[WidgetUI::Shown].shown?.should be_false
+
+  # Reopening resets search & selection; typing + Enter runs the top matching command.
+  palette << WidgetUI::Shown.new(true)
+  driver.refresh
+  driver.type("command 15").should be_true
+  driver.key(:enter)
+  called.should eq([12, 15])
+  palette[WidgetUI::Shown].shown?.should be_false
+
+  # Reopening + Up wraps to last enabled command; Escape dismisses without running.
+  palette << WidgetUI::Shown.new(true)
+  driver.refresh
+  driver.key(:up)
+  driver.key(:escape)
+  called.should eq([12, 15])
+  palette[WidgetUI::Shown].shown?.should be_false
+ensure
+  driver.try &.close
+end
+
 it "sorts a virtualized table when its header is activated" do
   root = WidgetUI::Widgets.panel
   family = widget_family

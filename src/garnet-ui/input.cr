@@ -348,7 +348,7 @@ module Garnet::UI
     @captures = {} of Garnet::Input::MouseButton => Region
     @focused : Region?
     @modal_history = [] of Tuple(Entity, Entity?)
-    @known = [] of Interaction
+    @known = Set(Interaction).new
     @x = 0_f32
     @y = 0_f32
     @pointer_known = false
@@ -373,6 +373,9 @@ module Garnet::UI
     # pointer input arrives (`UI::Plugin` and `UI::GLFWInput` do), and every
     # routed `Event` and `Wheel` carries the value current at the time.
     property modifiers : Garnet::Input::Modifiers = Garnet::Input::Modifiers::None
+
+    # Increments on every routed pointer, wheel, key, text, or drop event.
+    getter input_revision : UInt64 = 0_u64
 
     def initialize(@on_error : Proc(Exception, Nil)? = nil)
     end
@@ -504,9 +507,13 @@ module Garnet::UI
 
     # Installs *frame* for hit testing and reconciles focus, modality, and removed interactions.
     def present(frame : Frame)
-      process do
-        interactions = frame.entries.compact_map(&.interaction)
-        (@known - interactions).each &.close
+      return if frame.same?(@frame)
+      process(input: false) do
+        interactions = Set(Interaction).new(initial_capacity: frame.interactive_regions.size)
+        frame.interactive_regions.each do |region|
+          region.interaction.try { |state| interactions << state }
+        end
+        @known.each { |state| state.close unless interactions.includes?(state) }
         @known = interactions
         previous_modal = @frame.try(&.modal)
         next_modal = frame.modal
@@ -526,13 +533,13 @@ module Garnet::UI
         @captures.each { |button, region| @captures[button] = updated_region(frame, region) || region }
         prune
         if restore
-          target = frame.entries.find { |region| region.entity.same?(restore) && frame.valid?(region) }
+          target = frame.region_for(restore).try { |region| region if frame.valid?(region) }
           focus(target) if target
         elsif next_modal && !previous_modal.same?(next_modal)
-          target = frame.entries.find { |region| frame.valid?(region) && region.interaction.not_nil!.focusable? }
+          target = frame.eligible_interactive_regions.find { |region| frame.valid?(region) && region.interaction.not_nil!.focusable? }
           focus(target) if target
         end
-        requested = frame.entries.find do |region|
+        requested = frame.eligible_interactive_regions.find do |region|
           region.entity[RequestFocus]? && frame.valid?(region) && region.interaction.not_nil!.focusable?
         end
         if requested
@@ -556,13 +563,13 @@ module Garnet::UI
         @x, @y = x, y
         @pointer_known = true
         prune
-        update_hover
+        hovered = update_hover
         start_drag if @drag_origin && !@drag
         if @drag
           update_drag
           next
         end
-        if target = @pressed || (@captures.empty? ? @frame.try(&.hit(x, y)) : nil)
+        if target = @pressed || (@captures.empty? ? hovered : nil)
           emit(EventKind::PointerMove, target)
           if @pressed && valid?(target) && (point = target.local(x, y))
             target.text_field.try &.select(point[0], point[1], extend_selection: true)
@@ -760,6 +767,10 @@ module Garnet::UI
             found = true
             next
           end
+        elsif (target = @focused) && (palette = target.entity[CommandPaletteControl]?)
+          palette.move(reverse ? -1 : 1, wrap: true)
+          found = true
+          next
         end
         if frame = @frame
           candidates = frame.entries.select do |region|
@@ -802,6 +813,11 @@ module Garnet::UI
         prune
         if (direction.left? || direction.right?) && (branch = @focused.try { |region| region.entity[TreeBranch]? })
           branch.open(direction.right?)
+          changed = true
+          next
+        end
+        if (direction.up? || direction.down?) && (focused = @focused) && (palette = focused.entity[CommandPaletteControl]?)
+          palette.move(direction.up? ? -1 : 1, wrap: true)
           changed = true
           next
         end
@@ -870,6 +886,10 @@ module Garnet::UI
           if host = target.entity[TextInputHost]?
             handled = host.handler.handle_command(command, extend_selection)
           elsif field = target.entity[Editable]?.try(&.field)
+            if (palette = target.entity[CommandPaletteControl]?) && handle_palette_command(palette, command)
+              handled = true
+              next
+            end
             buffer = field.buffer
             if buffer.multiline? || !(command.up? || command.down? || command.newline?)
               buffer.command(command, extend_selection: extend_selection)
@@ -958,10 +978,28 @@ module Garnet::UI
         prune
         if target = @focused
           handled = true
-          emit(EventKind::Click, target, pointer_id: nil, pointer_position: false)
+          if palette = target.entity[CommandPaletteControl]?
+            @deferred << -> { palette.activate; nil }
+          else
+            emit(EventKind::Click, target, pointer_id: nil, pointer_position: false)
+          end
         end
       end
       handled
+    end
+
+    private def handle_palette_command(palette : CommandPaletteControl, command : TextCommand) : Bool
+      case command
+      when .up?        then palette.move(-1, wrap: true); true
+      when .down?      then palette.move(1, wrap: true); true
+      when .page_up?   then palette.move(-8, wrap: false); true
+      when .page_down? then palette.move(8, wrap: false); true
+      when .newline?
+        @deferred << -> { palette.activate; nil }
+        true
+      else
+        false
+      end
     end
 
     # Sends a click to a visible semantic node *entity* and reports whether it dispatched.
@@ -1006,9 +1044,10 @@ module Garnet::UI
       @closed
     end
 
-    private def process(&)
+    private def process(input : Bool = true, &)
       raise ClosedError.new("Router is closed") if @closed
       raise Error.new("Input dispatch is not reentrant; use Event#defer") if @dispatching
+      @input_revision &+= 1 if input
       @dispatching = true
       begin
         yield
@@ -1055,10 +1094,13 @@ module Garnet::UI
 
     private def updated_region(frame : Frame, previous : Region?) : Region?
       return unless previous
-      frame.entries.find do |region|
-        region.entity.same?(previous.entity) && region.interaction.same?(previous.interaction) &&
-          region.text_field.try(&.field).same?(previous.text_field.try(&.field))
-      end || previous
+      if region = frame.region_for(previous.entity)
+        if region.interaction.same?(previous.interaction) &&
+           region.text_field.try(&.field).same?(previous.text_field.try(&.field))
+          return region
+        end
+      end
+      previous
     end
 
     private def cancel_pressed : Nil
@@ -1096,12 +1138,12 @@ module Garnet::UI
 
     private def prune
       if frame = @frame
-        frame.entries.each do |region|
+        frame.interactive_regions.each do |region|
           next if frame.valid?(region)
           if state = region.interaction
             if region.entity.dead? || !frame.attached?(region.entity)
               state.close
-            else
+            elsif state.hovered? || state.pressed? || state.focused?
               state.reset
             end
           end
@@ -1122,7 +1164,7 @@ module Garnet::UI
         end
       end
       unless @hover.empty?
-        region = @frame.try { |frame| frame.entries.find { |entry| entry.entity.same?(@hover.last) } }
+        region = @frame.try(&.region_for(@hover.last))
         @hover.clear unless region && valid?(region)
       end
     end
@@ -1228,38 +1270,43 @@ module Garnet::UI
     private def drop_region(payload : DragPayload) : Region?
       frame = @frame || return
       hit = frame.hit(@x, @y) || return
-      hit.path.reverse_each do |entity|
+      hit.raw_path.reverse_each do |entity|
         next unless entity[Droppable]?.try(&.accepts?(payload))
-        region = frame.entries.find { |entry| entry.entity.same?(entity) && frame.valid?(entry) }
-        return region if region
+        region = frame.region_for(entity)
+        return region if region && frame.valid?(region)
       end
       nil
     end
 
     private def source_region(entity : Entity) : Region?
       frame = @frame || return
-      frame.entries.find { |entry| entry.entity.same?(entity) && frame.valid?(entry) }
+      region = frame.region_for(entity)
+      region if region && frame.valid?(region)
     end
 
-    private def update_hover
+    private def update_hover : Region?
       frame = @frame
       return unless frame
       hit = frame.hit(@x, @y)
-      path = hit.try(&.path) || [] of Entity
+      path = hit.try(&.raw_path) || [] of Entity
       previous = @hover
-      @hover = path
+      if previous == path
+        return hit
+      end
+      @hover = path.dup
       (previous - path).reverse_each do |entity|
         entity[Interactive]?.try(&.state.hovered = false)
-        if region = frame.entries.find { |entry| entry.entity.same?(entity) }
+        if region = frame.region_for(entity)
           emit(EventKind::HoverLeave, region, false) if frame.valid?(region)
         end
       end
       (path - previous).each do |entity|
         entity[Interactive]?.try(&.state.hovered = true)
-        if region = frame.entries.find { |entry| entry.entity.same?(entity) }
+        if region = frame.region_for(entity)
           emit(EventKind::HoverEnter, region, false) if frame.valid?(region)
         end
       end
+      hit
     end
 
     private def emit(kind : EventKind, region : Region, bubble = true, pointer_id : UInt64? = @touch_id, pointer_position = true,

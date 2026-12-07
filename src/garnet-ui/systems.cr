@@ -3,11 +3,18 @@ module Garnet::UI
   # elements in step with their interaction state, for stylesheets.
   module StateSystem
     def self.run(world : World) : Nil
-      changes = [] of Tuple(Entity, Interaction, Bool)
+      changes : Array(Tuple(Entity, Interaction, Bool))? = nil
       world.query(Interactive) do |entity, interactive|
-        changes << {entity, interactive.state, entity[Style]?.try(&.enabled?) != false}
+        state = interactive.state
+        enabled = entity[Style]?.try(&.enabled?) != false
+        if state.hovered? != !entity[Hovered]?.nil? ||
+           state.pressed? != !entity[Pressed]?.nil? ||
+           state.focused? != !entity[Focused]?.nil? ||
+           (!enabled) != !entity[Disabled]?.nil?
+          (changes ||= [] of Tuple(Entity, Interaction, Bool)) << {entity, state, enabled}
+        end
       end
-      changes.each do |(entity, state, enabled)|
+      changes.try &.each do |(entity, state, enabled)|
         mark(entity, Hovered, state.hovered?)
         mark(entity, Pressed, state.pressed?)
         mark(entity, Focused, state.focused?)

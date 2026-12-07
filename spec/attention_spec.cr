@@ -193,6 +193,60 @@ describe AttentionUI::Attention do
   ensure
     view.try &.close
   end
+
+  it "does not glow when Bind.apply changes (such as hover), and prefers explicit Fingerprint" do
+    root = AttentionUI::Widgets.panel
+    row = S.sized(20_f32)
+    row << Garnet::Name.new("node:sidebar")
+    row << AttentionUI::Fingerprint.of("Hero")
+    hovered = false
+    row << AttentionUI::Bind.apply(-> { hovered }) do |node, is_hovered|
+      node << AttentionUI::BoxStyle.new(fill: is_hovered ? :background : nil)
+    end
+    root << row
+    world, view = S.setup(root)
+
+    2.times { S.frame(world, view) }
+    row[AttentionUI::Changed]?.should be_nil
+
+    # Hovering and unhovering must never trigger an attention glow.
+    hovered = true
+    3.times { S.frame(world, view) }
+    row[AttentionUI::Changed]?.should be_nil
+
+    hovered = false
+    3.times { S.frame(world, view) }
+    row[AttentionUI::Changed]?.should be_nil
+
+    # An explicit Fingerprint change (external rename) still glows.
+    row << AttentionUI::Fingerprint.of("Koa")
+    2.times { S.frame(world, view) }
+    row[AttentionUI::Changed]?.should_not be_nil
+  ensure
+    view.try &.close
+  end
+
+  it "ignores user-acknowledged changes but still glows on subsequent external changes" do
+    root = AttentionUI::Widgets.panel
+    row = S.sized(20_f32)
+    row << Garnet::Name.new("node:hero")
+    row << AttentionUI::Fingerprint.of("Hero")
+    root << row
+    world, view = S.setup(root)
+
+    2.times { S.frame(world, view) }
+    view.attention.acknowledge("node:hero")
+    row << AttentionUI::Fingerprint.of("Koa")
+    3.times { S.frame(world, view) }
+    row[AttentionUI::Changed]?.should be_nil
+
+    # Next external change glows as expected.
+    row << AttentionUI::Fingerprint.of("Nerea")
+    2.times { S.frame(world, view) }
+    row[AttentionUI::Changed]?.should_not be_nil
+  ensure
+    view.try &.close
+  end
 end
 
 describe AttentionUI::ValueBinding do
@@ -223,11 +277,14 @@ describe AttentionUI::ValueBinding do
     S.frame(world, view)
     label[AttentionUI::Changed]?.should_not be_nil
 
-    # The control writes: the game has it, and it isn't shown back.
+    # The control writes: the game has it, it isn't shown back, and it doesn't self-glow.
+    16.times { S.frame(world, view) }
+    label[AttentionUI::Changed]?.should be_nil
     binding.write(12)
     player[S::Health].points.should eq(12)
-    S.frame(world, view)
+    3.times { S.frame(world, view) }
     shown.should eq([7])
+    label[AttentionUI::Changed]?.should be_nil
 
     # While the user edits, the game's changes wait.
     editing = true

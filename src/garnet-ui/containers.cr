@@ -43,6 +43,7 @@ module Garnet::UI
     class State
       getter slots = [] of Entity
       property count = -1
+      property pad = -1_f32
     end
 
     @state = State.new
@@ -58,24 +59,47 @@ module Garnet::UI
 
     protected def update(list : Entity, position : ScrollPosition) : Nil
       count = {@count.call, 0}.max
-      extent = count * @row_height
-      if count != @state.count
+      pad = list[Style]?.try(&.layout.padding) || 0_f32
+      extent = count * @row_height + pad
+      if count != @state.count || pad != @state.pad
         @state.count = count
+        @state.pad = pad
         @extent << @extent[Style].with_layout(@extent[Style].layout.with_height(Layout::Length.points(extent)))
       end
-      height = list[Box]?.try(&.rect.height) || 0_f32
-      wanted = height > 0 ? (height / @row_height).ceil.to_i32 + 1 : @initial
+      box = list[Box]?.try(&.rect)
+      height = box.try(&.height) || 0_f32
+      width = box.try(&.width) || 0_f32
+      wanted = if height > 0
+                 ((height + (pad > 0_f32 ? pad : 0_f32)) / @row_height).ceil.to_i32 + 1
+               else
+                 @initial
+               end
       while @state.slots.size < wanted
         list << slot(list, @state.slots.size)
       end
-      offset = position.offset.clamp(0_f32, {extent - height, 0_f32}.max)
-      first = (offset / @row_height).floor.to_i32
+      total_extent = extent + pad
+      offset = position.offset.clamp(0_f32, {total_extent - height, 0_f32}.max)
+      first = {((offset - pad) / @row_height).floor.to_i32, 0}.max
+      slot_width = pad > 0_f32 && width > pad * 2_f32 ? Layout::Length.points(width - pad * 2_f32) : Layout::Length.percent(100_f32)
       @state.slots.each_with_index do |row, index|
         value = first + index
         style = row[Style]
         if value < count
-          if value != row[RowIndex].value || !style.layout.display?
-            row << style.with_layout(style.layout.with_position(y: value * @row_height).with_display(true))
+          target_y = pad + value * @row_height
+          if value != row[RowIndex].value || !style.layout.display? ||
+             style.layout.x != pad || style.layout.y != target_y || style.layout.width != slot_width
+            row << Style.new(
+              layout: Layout::Style.new(
+                width: slot_width,
+                height: Layout::Length.points(@row_height),
+                absolute: true,
+                x: pad,
+                y: target_y,
+                shrink: 0_f32,
+                display: true,
+              ),
+              clip: true,
+            )
             row << RowIndex.new(value)
           end
         elsif style.layout.display?

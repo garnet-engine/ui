@@ -319,6 +319,8 @@ module Garnet::UI
     @label : Label?
     @offset = 0_f32
     @scroll_y = 0_f32
+    @cached_frame_key : Tuple(UInt64, Int32, Int32, String?, Float32, Float32, Float32, Bool)?
+    @cached_frame : TextFieldFrame?
 
     def initialize(value : String, @family : Text::FontFamily, @size = 18_f32,
                    @color : Garnet::Color = Garnet::Color::WHITE, max_bytes : Int32 = 4096, *, multiline = false)
@@ -326,6 +328,11 @@ module Garnet::UI
     end
 
     protected def frame(width : Float32, height : Float32, inset : Float32, focused : Bool) : TextFieldFrame
+      composing = buffer.composition
+      cache_key = {buffer.revision, buffer.cursor, buffer.anchor, composing, width, height, inset, focused}
+      if (cached = @cached_frame) && @cached_frame_key == cache_key
+        return cached
+      end
       display = buffer.display
       label = @label
       if !label || label.text != display
@@ -334,7 +341,6 @@ module Garnet::UI
       end
       wrap_width = buffer.multiline? ? width : 1_000_000_f32
       paragraph = label.paragraph(wrap_width)
-      composing = buffer.composition
       selected = buffer.selection
       caret = composing ? selected.begin + composing.bytesize : buffer.cursor
       selected = selected.begin...caret if composing
@@ -350,8 +356,11 @@ module Garnet::UI
       end
       @offset = @offset.clamp(0_f32, {paragraph.width - width + 1_f32, 0_f32}.max)
       @scroll_y = @scroll_y.clamp(0_f32, {paragraph.height - height, 0_f32}.max)
-      TextFieldFrame.new(self, paragraph, label.drawing(wrap_width), @offset, @scroll_y,
+      built = TextFieldFrame.new(self, paragraph, label.drawing(wrap_width), @offset, @scroll_y,
         inset, focused ? position : nil, focused ? selected : (0...0), !!composing)
+      @cached_frame_key = cache_key
+      @cached_frame = built
+      built
     end
 
     private def caret_position(paragraph : Text::Paragraph, offset : Int32) : Text::CaretPosition?
@@ -393,6 +402,10 @@ module Garnet::UI
     def initialize(@field, @paragraph : Text::Paragraph, @drawing : Graphics::Drawing,
                    @offset : Float32, @scroll_y : Float32, @inset : Float32, @caret : Text::CaretPosition?,
                    @selection : Range(Int32, Int32), @composing : Bool)
+    end
+
+    protected def cache_hash : UInt64
+      {@drawing.object_id, @offset, @scroll_y, @caret, @selection.begin, @selection.end, @composing}.hash
     end
 
     protected def select(x : Float32, y : Float32, extend_selection = false) : Nil

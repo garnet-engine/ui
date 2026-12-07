@@ -121,6 +121,7 @@ module Garnet::UI
     @widget_seen : UInt64? = nil
     @widget_value : T? = nil
     @synced = false
+    @user_written = false
 
     getter target : Target(T)
 
@@ -135,10 +136,15 @@ module Garnet::UI
       edited = !component.nil? && @synced && widget_changed?(widget_revision, component.value)
       return write_back(entity, component.value) if component && edited && @target.writable?
       return false if !edited && target_seen?(target_revision)
+      pull_target(entity, component, target_revision)
+    end
+
+    private def pull_target(entity : Entity, component : V?, target_revision : UInt64?) : Bool
       value = @target.read
       @target_seen = target_revision
       if component.nil? || value != component.value
         entity << V.new(value)
+        @user_written = false
         remember(entity, value)
         return true
       end
@@ -146,8 +152,16 @@ module Garnet::UI
       false
     end
 
-    def fingerprint : UInt64
+    def fingerprint : UInt64?
       @widget_value.hash
+    end
+
+    def user_written? : Bool
+      @user_written
+    end
+
+    def clear_user_written : Nil
+      @user_written = false
     end
 
     private def target_seen?(revision : UInt64?) : Bool
@@ -157,6 +171,7 @@ module Garnet::UI
     private def write_back(entity : Entity, value : T) : Bool
       @target.write(value)
       @target_seen = @target.revision
+      @user_written = true
       remember(entity, value)
       true
     end
@@ -197,8 +212,8 @@ module Garnet::UI
       true
     end
 
-    def fingerprint : UInt64
-      @value.hash
+    def fingerprint : UInt64?
+      nil
     end
   end
 
@@ -238,6 +253,16 @@ module Garnet::UI
     # The fingerprint of the first binding's value, for `Attention`.
     def fingerprint : UInt64?
       @bindings.first?.try(&.fingerprint)
+    end
+
+    # Whether the first binding's latest change came from a direct user edit.
+    def user_written? : Bool
+      @bindings.first?.try(&.user_written?) || false
+    end
+
+    # Clears the user-written flag on the first binding.
+    def clear_user_written : Nil
+      @bindings.first?.try(&.clear_user_written)
     end
 
     # Binds value component *component* to *target* (see `ValueSync`).

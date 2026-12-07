@@ -1,6 +1,8 @@
 module Garnet::UI
   # Draws a check mark or a switch for the element's `Checked`.
   struct Selected < Garnet::Component
+    getter? switch : Bool
+
     def initialize(@switch = false)
     end
 
