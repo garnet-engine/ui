@@ -278,6 +278,20 @@ it "passes unused wheel distance to its enclosing scroll view and clamps on resi
   end
 end
 
+it "includes bottom padding in scroll_limit so scrolled content preserves symmetrical padding" do
+  scroll = U::Widgets.scroll_view(layout: L::Style.new(width: L::Length.points(120), height: L::Length.points(100), padding: 20_f32))
+  child = U::Widgets.panel(U::Style.new(layout: L::Style.new(height: L::Length.points(150), shrink: 0_f32)))
+  scroll << child
+  root = U::Root.new(scroll)
+  begin
+    frame = root.layout(120_f32, 100_f32)
+    # Top padding (20) + child height (150) + bottom padding (20) = 190 total; 190 - 100 viewport = 90.
+    frame.scroll_limit(scroll).should eq(90_f32)
+  ensure
+    root.close
+  end
+end
+
 it "closes interaction state when its World entity is destroyed and the UI republishes" do
   ui, root, button, router = ui_fixture
   world = Garnet::World.new

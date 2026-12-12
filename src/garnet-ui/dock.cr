@@ -127,6 +127,7 @@ module Garnet::UI
     @hide_collapsed_sidebars = false
     @guides = {} of Tabs => Guide
     @badges = {} of Symbol => Badge
+    @hidden_panels = Set(Symbol).new
     @drag : TabDrag?
     @dragging = false
     @preview : Drop?
@@ -190,6 +191,7 @@ module Garnet::UI
     end
 
     def select(id : Symbol) : Bool
+      return false if @hidden_panels.includes?(id)
       group = leaves(@layout).find { |tabs| tabs.panels.includes?(id) }
       return false unless group
       activate(group, id)
@@ -197,8 +199,35 @@ module Garnet::UI
     end
 
     def active?(id : Symbol) : Bool
+      return false if @hidden_panels.includes?(id)
       group = leaves(@layout).find { |tabs| tabs.panels.includes?(id) }
       !!group && group.active == id && !group.collapsed?
+    end
+
+    # Reports whether panel *id* is currently visible in its tab bar.
+    def visible?(id : Symbol) : Bool
+      @panels.has_key?(id) && !@hidden_panels.includes?(id)
+    end
+
+    # Shows or hides panel *id* (both its tab header and content slot).
+    # Hiding the active panel automatically switches its group to the first
+    # remaining visible panel.
+    def set_visible(id : Symbol, visible : Bool) : Bool
+      return false unless @panels.has_key?(id)
+      changed = visible ? @hidden_panels.delete(id) : @hidden_panels.add?(id)
+      return true unless changed
+      if group = leaves(@layout).find { |tabs| tabs.panels.includes?(id) }
+        next_active = group.active
+        if !visible && next_active == id
+          if fallback = group.panels.find { |panel_id| !@hidden_panels.includes?(panel_id) }
+            next_active = fallback
+          end
+        elsif visible && @hidden_panels.includes?(next_active)
+          next_active = id
+        end
+        activate(group, next_active, expand: false)
+      end
+      true
     end
 
     # Updates the displayed tab caption for *id* (e.g. contextual sidebar switching).
@@ -481,6 +510,7 @@ module Garnet::UI
       group.panels.each do |id|
         panel = @panels[id]
         slot = Widgets.panel(Style.new(layout: Layout::Style.new(grow: 1_f32, min_width: 0_f32, min_height: 0_f32, basis: 0_f32), clip: true))
+        slot << DockSlot.new
         content_style = panel.content[Style]
         if content_style.layout.height.nil? && content_style.layout.grow.zero?
           panel.content << content_style.with_layout(content_style.layout.with_grow(1_f32))
@@ -591,11 +621,12 @@ module Garnet::UI
       end
       sync_sidebar_toggle(group)
       group.panels.each do |id|
+        hidden = @hidden_panels.includes?(id)
         slot = @mounted[id]
-        slot << slot[Style].with_display(id == active && !collapsed)
+        slot << slot[Style].with_display(id == active && !collapsed && !hidden)
         tab = @headers[id]
-        tab << tab[Style].with_display(!hide_tabs)
-        decorate_tab(id, id == active)
+        tab << tab[Style].with_display(!hide_tabs && !hidden)
+        decorate_tab(id, id == active && !hidden)
       end
     end
 

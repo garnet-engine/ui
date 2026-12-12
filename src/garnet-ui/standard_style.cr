@@ -15,7 +15,7 @@ module Garnet::UI
   # `Droppable` a drag is over, which the standard look rings in the primary
   # color.
   {% for name in %w[Popover MenuItem SelectTrigger Tooltip Toast Dialog TableHeader TableCell Progress Pill KeyCap Avatar
-                   Skeleton Link SplitHandle DockRegion TabBar Tab UnderlinedTab DropTarget DockToggle DockCollapse DockGuide] %}
+                   Skeleton Link SplitHandle DockRegion DockSlot TabBar Tab UnderlinedTab DropTarget DockToggle DockCollapse DockGuide] %}
     struct {{ name.id }} < Garnet::Component
     end
   {% end %}

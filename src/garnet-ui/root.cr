@@ -386,8 +386,8 @@ module Garnet::UI
       active = @active_scratch
       active.clear
       @layout_tree.begin_sync
-      sync_node = uninitialized Proc(Entity, Int32, Nil)
-      sync_node = ->(entity : Entity, depth : Int32) do
+      sync_node = uninitialized Proc(Entity, Int32, Bool, Bool, Tuple(Float32, Float32))
+      sync_node = ->(entity : Entity, depth : Int32, parent_vertical : Bool, displayed : Bool) : Tuple(Float32, Float32) do
         if depth > 64 || active.size >= 10_000
           raise ArgumentError.new("UI depth/node limit exceeded (depth=#{depth}, nodes=#{active.size})")
         end
@@ -414,6 +414,10 @@ module Garnet::UI
           live.update(entity, entity[Scroll].position)
         end
         entity[BeforeLayout]?.try(&.callback.call)
+        node_layout = layout_of(entity, style)
+        node_displayed = displayed && node_layout.display?
+        horizontal_dir = node_layout.direction.row? || node_layout.direction.row_reverse?
+        child_parent_vertical = !horizontal_dir
         raw_children = entity.children
         live_children = if raw_children.empty?
                           EMPTY_ENTITIES
@@ -426,7 +430,60 @@ module Garnet::UI
                           raw_children.each { |child| list << child unless child.dead? }
                           list
                         end
-        live_children.each { |child| sync_node.call(child, depth + 1) }
+        vis_count = 0
+        sum_w = 0_f32
+        max_w = 0_f32
+        sum_h = 0_f32
+        max_h = 0_f32
+        live_children.each do |child|
+          cw, ch = sync_node.call(child, depth + 1, child_parent_vertical, node_displayed)
+          next unless node_displayed
+          cstyle = child[Style]
+          clayout = layout_of(child, cstyle)
+          next unless clayout.display? && !clayout.absolute?
+          vis_count += 1
+          ow = cw + MinExtent.margin_extent(clayout, false)
+          oh = ch + MinExtent.margin_extent(clayout, true)
+          sum_w += ow
+          max_w = ow if ow > max_w
+          sum_h += oh
+          max_h = oh if oh > max_h
+        end
+        my_min_w, my_min_h = if !node_displayed
+                               {0_f32, 0_f32}
+                             else
+                               inset = 2_f32 * (node_layout.padding + node_layout.border)
+                               chrome_wrapper = !entity[DockRegion]?.nil? || !entity[DockSlot]?.nil? || !entity[SplitPane]?.nil?
+                               if vis_count > 0
+                                 cw_content = (horizontal_dir && !node_layout.wrap?) ? (sum_w + node_layout.gap * (vis_count - 1)) : max_w
+                                 ch_content = (!horizontal_dir && !node_layout.wrap?) ? (sum_h + node_layout.gap * (vis_count - 1)) : max_h
+                                 has_w = true
+                                 has_h = true
+                               else
+                                 cw_content, has_w = MinExtent.leaf_content(entity, node_layout, false)
+                                 ch_content, has_h = MinExtent.leaf_content(entity, node_layout, true)
+                               end
+                               mw = MinExtent.resolve_axis(
+                                 cw_content, has_w, inset, node_layout.min_width, node_layout.width,
+                                 node_layout.max_width, node_layout.shrink, chrome_wrapper, !parent_vertical
+                               )
+                               mh = MinExtent.resolve_axis(
+                                 ch_content, has_h, inset, node_layout.min_height, node_layout.height,
+                                 node_layout.max_height, node_layout.shrink, chrome_wrapper, parent_vertical
+                               )
+                               {mw, mh}
+                             end
+        effective_layout = node_layout
+        if node_displayed && depth > 0 && vis_count > 0 && !node_layout.absolute? &&
+           entity[SplitPane]?.nil? && entity[DockRegion]?.nil? && entity[DockSlot]?.nil?
+          if !parent_vertical && node_layout.min_width.nil? &&
+             !(node_layout.width && !node_layout.width.not_nil!.percent?) && my_min_w > 0_f32
+            effective_layout = effective_layout.with_min_width(my_min_w)
+          elsif parent_vertical && node_layout.min_height.nil? &&
+                !(node_layout.height && !node_layout.height.not_nil!.percent?) && my_min_h > 0_f32
+            effective_layout = effective_layout.with_min_height(my_min_h)
+          end
+        end
         measure = nil.as(Proc(Layout::Constraints, Layout::Size)?)
         measure_key = nil.as(UInt64?)
         keep_measure = false
@@ -445,10 +502,10 @@ module Garnet::UI
             measure = ->(constraints : Layout::Constraints) { label.measure(constraints) }
           end
         end
-        @layout_tree.sync(entity, layout_of(entity, style), live_children, measure, measure_key, keep_measure: keep_measure)
-        nil
+        @layout_tree.sync(entity, effective_layout, live_children, measure, measure_key, keep_measure: keep_measure)
+        {my_min_w, my_min_h}
       end
-      sync_node.call(entity, 0)
+      sync_node.call(entity, 0, true, true)
       @layout_tree.prune(active)
       raw_boxes = @layout_tree.calculate_view(entity, width, height, pixel_scale: pixel_scale)
       boxes, hidden_overlays = place_overlays(raw_boxes, width, height)

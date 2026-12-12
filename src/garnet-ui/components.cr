@@ -147,6 +147,7 @@ module Garnet::UI
     property msdf_atlas : MsdfAtlasSource?
     @cache = {} of Float32 => Text::Paragraph
     @drawings = {} of Tuple(Float32, Garnet::Color, UInt64) => Graphics::Drawing
+    @min_word_width : Float32? = nil
 
     # *size* is in layout units and takes any number.
     def initialize(@text : String, @family : Text::FontFamily, size : Number = 18,
@@ -214,6 +215,26 @@ module Garnet::UI
       width = constraints.width_exact ? constraints.width.not_nil! : {paragraph.width, constraints.width || Float32::MAX}.min
       height = constraints.height_exact ? constraints.height.not_nil! : {paragraph.height, constraints.height || Float32::MAX}.min
       Layout::Size.new(width, height)
+    end
+
+    # Minimum horizontal width needed without breaking inside any word
+    # (CSS `min-content` width for wrappable text). Cached per label.
+    def min_word_width : Float32
+      @min_word_width ||= begin
+        if @text.empty?
+          0_f32
+        elsif !@text.each_char.any?(&.whitespace?)
+          paragraph(1_000_000_f32).width
+        else
+          max_w = 0_f32
+          @text.split do |word|
+            next if word.empty?
+            w = Text::Paragraph.layout(word, @family, Text::ParagraphStyle.new(@size, 1_000_000_f32)).width
+            max_w = w if w > max_w
+          end
+          max_w
+        end
+      end
     end
   end
 

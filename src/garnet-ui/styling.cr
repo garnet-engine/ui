@@ -156,14 +156,16 @@ module Garnet::UI
 
   # Paint-only borders. Set layout padding/border on Style to reserve space.
   struct BoxStyle < Garnet::Component
-    getter radius : Float32, fill : Paint?, opacity : Float32, corners : Corners, nine_patch : Graphics::NinePatch?
+    getter radius : Float32, fill : Paint?, opacity : Float32, corners : Corners, nine_patch : Graphics::NinePatch?,
+      backdrop_blur : Graphics::BackdropBlur?
     SQUARE = {0_f32, 0_f32, 0_f32, 0_f32}
 
     def initialize(@fill : Paint? = nil, @radius = 0_f32, border : Border? = nil,
                    top : Border? = border, right : Border? = border, bottom : Border? = border, left : Border? = border,
                    @shadow : Shadow? = nil, @outline : Border? = nil, @opacity = 1_f32,
                    @corners : Corners = {radius, radius, radius, radius},
-                   @nine_patch : Graphics::NinePatch? = nil)
+                   @nine_patch : Graphics::NinePatch? = nil,
+                   @backdrop_blur : Graphics::BackdropBlur? = nil)
       unless radius.finite? && radius >= 0 && corners.all? { |value| value.finite? && value >= 0 } && @opacity.finite? && 0 <= @opacity <= 1
         raise ArgumentError.new("Expected nonnegative box radius and opacity in 0..1")
       end
@@ -180,7 +182,8 @@ module Garnet::UI
         corners: corners.map_with_index { |value, i| mix(value, target.corners[i], amount) }, top: borders[0], right: borders[1], bottom: borders[2], left: borders[3],
         outline: mix_border(@outline, target.@outline, amount, theme),
         shadow: amount < 0.5_f32 ? @shadow : target.@shadow, opacity: mix(opacity, target.opacity, amount),
-        nine_patch: amount < 0.5_f32 ? @nine_patch : target.nine_patch)
+        nine_patch: amount < 0.5_f32 ? @nine_patch : target.nine_patch,
+        backdrop_blur: amount < 0.5_f32 ? @backdrop_blur : target.backdrop_blur)
     end
 
     private def mix_border(from : Border?, to : Border?, amount, theme) : Border?
@@ -305,7 +308,19 @@ module Garnet::UI
           b = (idx + 1 == count ? 1 : idx + 2).to_u32
           indices << 0_u32 << a << b
         end
-        mesh_from(positions, indices)
+        inv_w = width > 0_f32 ? 1_f32 / width : 0_f32
+        inv_h = height > 0_f32 ? 1_f32 / height : 0_f32
+        uvs = Array(Float32).new(positions.size)
+        i = 0
+        while i < positions.size
+          uvs << (positions.unsafe_fetch(i) * inv_w).clamp(0_f32, 1_f32)
+          uvs << (positions.unsafe_fetch(i + 1) * inv_h).clamp(0_f32, 1_f32)
+          i += 2
+        end
+        Graphics::Mesh.new(
+          Graphics::Stream(Float32).new(positions),
+          Graphics::Stream(Float32).new(uvs),
+          Graphics::Stream(UInt32).new(indices))
       end
 
       private def self.append_ring_corner(positions : Array(Float32),
@@ -396,6 +411,10 @@ module Garnet::UI
         canvas.layer(mask: hole, inverted: true) do
           canvas.fill(rounded(-inset, -inset, width + inset*2, height + inset*2, corners.map { |corner| corner + inset }), theme.resolve(outline.paint))
         end
+      end
+      if blur = @backdrop_blur
+        blur_mesh = corners == SQUARE ? nil : BoxMeshCache.fill(width, height, corners)
+        canvas.backdrop_blur(blur, width, height, mesh: blur_mesh)
       end
       if patch = @nine_patch
         resolved = (@fill || background).try { |paint| theme.resolve(paint) }

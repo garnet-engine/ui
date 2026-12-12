@@ -123,4 +123,17 @@ describe Garnet::UI::Plugin do
     world.resource(I::Actions).held?(:confirm).should be_false
     world.close
   end
+
+  it "enables MSDF text by default and accepts a shared MsdfAtlasCache" do
+    panel = Garnet::UI::Widgets.panel
+    default_plugin = Garnet::UI::Plugin.new(panel)
+    default_plugin.root.msdf_atlas.should be_a(Garnet::UI::MsdfAtlasCache)
+
+    shared = Garnet::UI::MsdfAtlasCache.new
+    shared_plugin = Garnet::UI::Plugin.new(panel, msdf_atlas: shared)
+    shared_plugin.root.msdf_atlas.should be(shared)
+
+    vector_plugin = Garnet::UI::Plugin.new(panel, msdf_text: false)
+    vector_plugin.root.msdf_atlas.should be_nil
+  end
 end

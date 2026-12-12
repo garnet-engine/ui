@@ -1,6 +1,8 @@
 require "spec"
 require "../src/garnet-ui"
 require "../src/garnet-ui/testing"
+require "garnet-text-harfbuzz"
+require "harfbuzz/testing"
 
 alias OverlayUI = Garnet::UI
 
@@ -70,6 +72,42 @@ it "promotes a normal widget to an absolute root portal" do
   OverlayUI::Widgets.portal(root, floating)
   driver = OverlayUI::TestDriver.new(root, 100_f32, 100_f32)
   driver.frame.box(under).height.should eq(100_f32)
+ensure
+  driver.try &.close
+end
+
+it "auto-sizes a popover with nil height from wrapped label content and updates on reflow" do
+  root = OverlayUI::Widgets.panel
+  anchor = OverlayUI::Widgets.panel(OverlayUI::Style.new(
+    layout: Garnet::Layout::Style.new(
+      width: Garnet::Layout::Length.points(100_f32),
+      height: Garnet::Layout::Length.points(30_f32),
+    )))
+  root << anchor
+  pop = OverlayUI::Widgets.portal(root, OverlayUI::Widgets.popover(anchor, 160_f32))
+  pop << OverlayUI::Style.new(layout: Garnet::Layout::Style.new(
+    width: Garnet::Layout::Length.points(160_f32),
+    padding: 8_f32,
+    gap: 4_f32,
+    direction: Garnet::Layout::Direction::Column,
+    absolute: true,
+  ))
+  font = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))
+  family = Garnet::Text::FontFamily.new([font.as(Garnet::Text::Font)])
+  lbl = OverlayUI::Widgets.label(OverlayUI::Label.new("One line", family, 12_f32, Garnet::Color::WHITE))
+  pop << lbl
+
+  driver = OverlayUI::TestDriver.new(root, 400_f32, 300_f32)
+  h1 = driver.frame.box(pop).height
+  h1.should be > 20_f32
+
+  lbl << OverlayUI::Caption.new(OverlayUI::Label.new(
+    "Line one\nLine two\nLine three\nAnd a much longer line that wraps inside the popover width",
+    family, 12_f32, Garnet::Color::WHITE,
+  ))
+  driver.refresh
+  h2 = driver.frame.box(pop).height
+  h2.should be > h1 * 2_f32
 ensure
   driver.try &.close
 end
