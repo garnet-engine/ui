@@ -24,10 +24,11 @@ module Garnet::UI
   end
 
   class DockSplitState < DockState
-    getter first : DockState, second : DockState, ratio : Float32
+    getter first : DockState, second : DockState, ratio : Float32?
     getter? vertical : Bool
+    getter priority : SplitPriority
 
-    def initialize(@first, @second, @ratio, @vertical = false)
+    def initialize(@first, @second, @ratio : Float32? = nil, @vertical = false, @priority : SplitPriority = SplitPriority::None)
     end
   end
 
@@ -49,15 +50,21 @@ module Garnet::UI
     private class Split < Node
       property first : Node, second : Node
       getter? vertical : Bool
-      # The split pane built for this node; its `Amount` is the live ratio.
+      getter priority : SplitPriority
+      # The split pane built for this node; its `Amount` is the live ratio
+      # (nil while auto-sizing to the non-priority side's Yoga content width).
       property pane : Entity? = nil
 
-      def initialize(@first, @second, @vertical, @ratio : Float32)
+      def initialize(@first, @second, @vertical, @ratio : Float32?, @priority : SplitPriority = SplitPriority::None)
       end
 
-      # The ratio the user left the pane at, or the initial one.
-      def ratio : Float32
-        @pane.try { |pane| pane[Amount]?.try(&.value) } || @ratio
+      # The ratio the user left the pane at, or the initial one (nil in auto mode).
+      def ratio : Float32?
+        if pane = @pane
+          pane[Amount]?.try(&.value)
+        else
+          @ratio
+        end
       end
 
       # Keeps the current ratio across a rebuild.
@@ -267,7 +274,7 @@ module Garnet::UI
       when Tabs
         DockStackState.new(node.panels, node.active, collapsed: node.collapsed?)
       when Split
-        DockSplitState.new(capture(node.first), capture(node.second), node.ratio, node.vertical?)
+        DockSplitState.new(capture(node.first), capture(node.second), node.ratio, node.vertical?, node.priority)
       else
         raise Error.new("Unknown dock node")
       end
@@ -281,8 +288,12 @@ module Garnet::UI
         stack.collapsed = state.collapsed?
         stack
       when DockSplitState
-        raise ArgumentError.new("Dock split ratio must be in 0.1..0.9") unless 0.1_f32 <= state.ratio <= 0.9_f32
-        Split.new(parse(state.first), parse(state.second), state.vertical?, state.ratio)
+        if ratio = state.ratio
+          raise ArgumentError.new("Dock split ratio must be in 0.1..0.9") unless 0.1_f32 <= ratio <= 0.9_f32
+        elsif state.priority.none?
+          raise ArgumentError.new("Dock split requires a ratio unless a priority side is set")
+        end
+        Split.new(parse(state.first), parse(state.second), state.vertical?, state.ratio, state.priority)
       else
         raise ArgumentError.new("Unknown dock state")
       end
@@ -431,7 +442,7 @@ module Garnet::UI
                  end
         pane = Widgets.split_pane(first, second, node.ratio,
           vertical: node.vertical?, resizable: resizable, divider: DIVIDER_WIDTH,
-          collapsed_extent: extent,
+          collapsed_extent: extent, priority: node.priority,
           layout: Layout::Style.new(grow: 1_f32, min_width: 0_f32, min_height: 0_f32, basis: 0_f32))
         node.pane = pane
         pane
@@ -473,7 +484,7 @@ module Garnet::UI
 
       tab_list = bar
       if has_trailing
-        layout = Layout::Style.new(direction: :row, grow: 1_f32, basis: Layout::Length.points(0_f32),
+        layout = Layout::Style.new(direction: :row, grow: 1_f32, min_width: 0_f32,
           height: Layout::Length.points(30_f32), gap: @underlined_tabs ? 3_f32 : 0_f32)
         tab_list = Widgets.panel(Style.new(layout: layout, clip: true))
         bar << tab_list
@@ -488,7 +499,7 @@ module Garnet::UI
         slot << Garnet::Name.new(DockLayout.panel_anchor(id))
         region << slot
         @mounted[id] = slot
-        tab = Widgets.button(panel.title, Style.new(layout: Layout::Style.new(height: Layout::Length.points(30_f32), padding: 5_f32)))
+        tab = Widgets.button(panel.title, Style.new(layout: Layout::Style.new(height: Layout::Length.points(30_f32), padding: 5_f32, shrink: 0_f32)))
         tab << Tab.new
         tab << UnderlinedTab.new if @underlined_tabs
         tab << Semantics.new(:tab)

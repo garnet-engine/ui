@@ -283,6 +283,108 @@ ensure
   driver.try &.close
 end
 
+it "sizes non-priority split sides to Yoga minimum content width and prioritizes the viewport" do
+  root = ContainerUI::Widgets.panel
+  left = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(padding: 8_f32)))
+  left << ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(width: 144_f32, height: 24_f32, shrink: 0_f32)))
+  viewport = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(grow: 1_f32, min_width: 0_f32, basis: 0_f32)))
+  right = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(padding: 10_f32)))
+  right << ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(width: 190_f32, height: 24_f32, shrink: 0_f32)))
+
+  inner = ContainerUI::Widgets.split_pane(viewport, right, nil, priority: :first,
+    layout: ContainerLayout::Style.new(grow: 1_f32, min_width: 0_f32, basis: 0_f32))
+  outer = ContainerUI::Widgets.split_pane(left, inner, nil, priority: :second,
+    layout: ContainerLayout::Style.new(grow: 1_f32, min_width: 0_f32, basis: 0_f32))
+  root << outer
+
+  driver = ContainerUI::TestDriver.new(root, 1000_f32, 400_f32)
+  driver.frame.box(left).width.should eq(160_f32)
+  driver.frame.box(right).width.should eq(210_f32)
+  # 1000 - 160 (left) - 6 (divider) - 6 (divider) - 210 (right) = 618
+  driver.frame.box(viewport).width.should eq(618_f32)
+
+  # Widening the window sends 100% of the extra width to the priority viewport.
+  wide = driver.root.layout(1600_f32, 400_f32)
+  wide.box(left).width.should eq(160_f32)
+  wide.box(right).width.should eq(210_f32)
+  wide.box(viewport).width.should eq(1218_f32)
+
+  # Dragging the divider switches smoothly to an explicit ratio override.
+  driver.refresh
+  driver.router.move(163_f32, 50_f32)
+  driver.router.down
+  driver.router.move(253_f32, 50_f32)
+  driver.router.up
+  driver.refresh
+  outer[ContainerUI::Amount]?.should_not be_nil
+  driver.frame.box(left).width.should be_close(250_f32, 2_f32)
+ensure
+  driver.try &.close
+end
+
+it "caps overly wide auto-sized sidebars so the priority viewport is never starved" do
+  root = ContainerUI::Widgets.panel
+  viewport = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(grow: 1_f32, min_width: 0_f32, basis: 0_f32)))
+  wide_sidebar = ContainerUI::Widgets.panel
+  wide_sidebar << ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(width: 900_f32, height: 24_f32, shrink: 0_f32)))
+  split = ContainerUI::Widgets.split_pane(viewport, wide_sidebar, nil, priority: :first, auto_max: 0.4_f32,
+    layout: ContainerLayout::Style.new(grow: 1_f32, min_width: 0_f32, basis: 0_f32))
+  root << split
+
+  driver = ContainerUI::TestDriver.new(root, 1000_f32, 400_f32)
+  driver.frame.box(wide_sidebar).width.should eq(400_f32)
+  driver.frame.box(viewport).width.should eq(594_f32)
+ensure
+  driver.try &.close
+end
+
+it "auto-sizes dock sidebars around a priority viewport and round trips priority state" do
+  family = dock_test_font
+  hierarchy = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(grow: 1_f32, min_width: 0_f32, basis: 0_f32, padding: 8_f32)))
+  hierarchy << ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(width: 150_f32, height: 24_f32, shrink: 0_f32)))
+  scene = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(grow: 1_f32, min_width: 0_f32, basis: 0_f32)))
+  inspector = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(grow: 1_f32, min_width: 0_f32, basis: 0_f32, padding: 8_f32)))
+  inspector << ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(width: 220_f32, height: 24_f32, shrink: 0_f32)))
+
+  dock = ContainerUI::DockLayout.new([
+    ContainerUI::DockPanel.new(:hierarchy, ContainerUI::Label.new("Hierarchy", family), hierarchy),
+    ContainerUI::DockPanel.new(:scene, ContainerUI::Label.new("Scene", family), scene),
+    ContainerUI::DockPanel.new(:inspector, ContainerUI::Label.new("Inspector", family), inspector),
+  ], underlined_tabs: true, collapsible_panels: [:hierarchy, :inspector], hide_collapsed_sidebars: true)
+
+  left_stack = ContainerUI::DockStackState.new([:hierarchy], :hierarchy)
+  center_stack = ContainerUI::DockStackState.new([:scene], :scene)
+  right_stack = ContainerUI::DockStackState.new([:inspector], :inspector)
+  dock.restore(ContainerUI::DockSplitState.new(
+    left_stack,
+    ContainerUI::DockSplitState.new(center_stack, right_stack, priority: :first),
+    priority: :second,
+  ))
+
+  driver = ContainerUI::TestDriver.new(dock.entity, 1280_f32, 720_f32)
+  driver.frame.box(hierarchy).width.should eq(166_f32)
+  driver.frame.box(inspector).width.should eq(236_f32)
+  driver.frame.box(scene).width.should eq(1280_f32 - 166_f32 - 236_f32 - 12_f32)
+
+  # Snapshot preserves priority and nil ratio when sidebars were not manually resized.
+  snap = dock.snapshot.as(ContainerUI::DockSplitState)
+  snap.priority.should eq(ContainerUI::SplitPriority::Second)
+  snap.ratio.should be_nil
+  inner_snap = snap.second.as(ContainerUI::DockSplitState)
+  inner_snap.priority.should eq(ContainerUI::SplitPriority::First)
+  inner_snap.ratio.should be_nil
+
+  # Collapsing a sidebar gives its width to the viewport; expanding returns to Yoga auto-fit.
+  dock.collapse(:inspector, true).should be_true
+  driver.refresh
+  driver.frame.box(scene).width.should eq(1280_f32 - 166_f32 - 6_f32)
+  dock.collapse(:inspector, false).should be_true
+  driver.refresh
+  driver.frame.box(inspector).width.should eq(236_f32)
+ensure
+  driver.try &.close
+end
+
 describe Garnet::UI::RequestFocus do
   it "focuses a requested element on the next present and drops the request" do
     face = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))

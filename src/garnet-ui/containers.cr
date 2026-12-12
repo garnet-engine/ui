@@ -119,10 +119,20 @@ module Garnet::UI
     end
   end
 
+  # Which side of a `Widgets.split_pane` has layout priority when no explicit
+  # split ratio (`Amount`) is set. The priority side grows to fill remaining
+  # space (`grow: 1, basis: 0`), while the other side takes the minimum space
+  # Yoga computes for its content (`grow: 0, basis: auto`).
+  enum SplitPriority
+    None
+    First
+    Second
+  end
+
   struct SplitDivider < Garnet::Component
     getter? vertical : Bool
 
-    def initialize(@pane : Entity, @minimum : Float32, @maximum : Float32, @vertical : Bool)
+    def initialize(@pane : Entity, @minimum : Float32, @maximum : Float32, @vertical : Bool, @first : Entity? = nil)
     end
 
     # Writes the pane's `Amount`, clamped to the split bounds.
@@ -131,39 +141,74 @@ module Garnet::UI
     end
 
     def adjust(direction : Int32) : Nil
-      set((@pane[Amount]?.try(&.value) || 0.5_f32) + direction * 0.025_f32)
+      current = @pane[Amount]?.try(&.value) || measured_ratio
+      set(current + direction * 0.025_f32)
+    end
+
+    private def measured_ratio : Float32
+      if (pane_box = @pane[Box]?.try(&.rect)) && (first_box = @first.try(&.[Box]?.try(&.rect)))
+        span = @vertical ? pane_box.height : pane_box.width
+        extent = @vertical ? first_box.height : first_box.width
+        return (extent / span).clamp(@minimum, @maximum) if span > 0_f32
+      end
+      0.5_f32
     end
   end
 
   # :nodoc:
   # How a `Widgets.split_pane` lays out its sides, derived before layout
-  # from the pane's `Amount` and whether either side's content is
-  # `Collapsed`. The styles are written only when one of those changed.
+  # from the pane's `Amount`, its `SplitPriority`, and whether either side's
+  # content is `Collapsed`. The styles are written only when one of those changed.
   struct SplitPane < Garnet::Component
     # :nodoc:
     class Applied
-      property state : Tuple(Float32, Bool, Bool)? = nil
+      property state : Tuple(Float32?, Bool, Bool)? = nil
     end
 
     @applied = Applied.new
 
     def initialize(@first : Entity, @second : Entity, @a : Entity, @b : Entity, @handle : Entity,
-                   @minimum : Float32, @maximum : Float32, @collapsed_extent : Float32)
+                   @minimum : Float32, @maximum : Float32, @collapsed_extent : Float32,
+                   @vertical : Bool = false, @priority : SplitPriority = SplitPriority::None,
+                   @auto_max : Float32 = 0.4_f32)
     end
 
     protected def apply(pane : Entity) : Nil
-      value = pane[Amount]?.try(&.value) || 0.5_f32
+      amount = pane[Amount]?.try(&.value)
+      value = if amount
+                amount
+              elsif @priority.none?
+                0.5_f32
+              else
+                nil
+              end
       state = {value, !@first[Collapsed]?.nil?, !@second[Collapsed]?.nil?}
       return if state == @applied.state
       @applied.state = state
       first_closed, second_closed = state[1], state[2]
       flexible = Layout::Style.new(grow: 1_f32, min_width: 0_f32, min_height: 0_f32, basis: Layout::Length.points(0_f32))
       rail = Layout::Style.new(min_width: 0_f32, min_height: 0_f32, basis: Layout::Length.points(@collapsed_extent), shrink: 0_f32)
-      basis = Layout::Length.percent(value.finite? ? value.clamp(@minimum, @maximum) * 100_f32 : @minimum * 100_f32)
-      proportional = Layout::Style.new(min_width: 0_f32, min_height: 0_f32, basis: basis, shrink: 0_f32)
       hide_when_collapsed = @collapsed_extent == 0_f32
-      a_layout = first_closed ? rail : (second_closed ? flexible : proportional)
-      b_layout = second_closed ? rail : flexible
+      if value
+        basis = Layout::Length.percent(value.finite? ? value.clamp(@minimum, @maximum) * 100_f32 : @minimum * 100_f32)
+        proportional = Layout::Style.new(min_width: 0_f32, min_height: 0_f32, basis: basis, shrink: 0_f32)
+        a_layout = first_closed ? rail : (second_closed ? flexible : proportional)
+        b_layout = second_closed ? rail : flexible
+      else
+        cap = Layout::Length.percent(@auto_max.clamp(0.05_f32, 0.9_f32) * 100_f32)
+        auto_fit = if @vertical
+                     Layout::Style.new(grow: 0_f32, shrink: 1_f32, min_width: 0_f32, min_height: 0_f32, max_height: cap)
+                   else
+                     Layout::Style.new(grow: 0_f32, shrink: 1_f32, min_width: 0_f32, min_height: 0_f32, max_width: cap)
+                   end
+        if @priority.first?
+          a_layout = first_closed ? rail : flexible
+          b_layout = second_closed ? rail : (first_closed ? flexible : auto_fit)
+        else
+          a_layout = first_closed ? rail : (second_closed ? flexible : auto_fit)
+          b_layout = second_closed ? rail : flexible
+        end
+      end
       @a << @a[Style].with_layout(a_layout).with_display(!(hide_when_collapsed && first_closed))
       @b << @b[Style].with_layout(b_layout).with_display(!(hide_when_collapsed && second_closed))
       @handle << @handle[Style].with_display(!first_closed && !second_closed)
@@ -268,14 +313,19 @@ module Garnet::UI
 
     # Two panes with a divider. The pane's `Amount` is the first side's
     # share (*ratio* initially); dragging the divider writes it, and so can
-    # you. Give either side's content `Collapsed` to shrink it to a
-    # *collapsed_extent* rail (hidden when that is 0).
-    def self.split_pane(first : Entity, second : Entity, ratio : Float32 = 0.5_f32,
+    # you. Pass `ratio: nil` with *priority* (`:first` or `:second`) to let
+    # Yoga size the non-priority side to its minimum required space while the
+    # priority side claims remaining space (capped at *auto_max*). Give either
+    # side's content `Collapsed` to shrink it to a *collapsed_extent* rail
+    # (hidden when that is 0).
+    def self.split_pane(first : Entity, second : Entity, ratio : Float32? = 0.5_f32,
                         *, vertical = false, resizable = true, divider = 6_f32, minimum = 0.1_f32, maximum = 0.9_f32,
-                        collapsed_extent = 30_f32,
+                        collapsed_extent = 30_f32, priority : SplitPriority = SplitPriority::None,
+                        auto_max : Float32 = 0.4_f32,
                         layout : Layout::Style = Layout::Style.new) : Entity
-      unless {divider, minimum, maximum, ratio, collapsed_extent}.all?(&.finite?) &&
-             divider > 0 && collapsed_extent >= 0 && 0 <= minimum < maximum <= 1
+      unless {divider, minimum, maximum, collapsed_extent, auto_max}.all?(&.finite?) &&
+             (ratio.nil? ? !priority.none? : ratio.finite?) &&
+             divider > 0 && collapsed_extent >= 0 && 0 <= minimum < maximum <= 1 && 0 < auto_max <= 1
         raise ArgumentError.new("Expected valid divider width and split bounds")
       end
       root = panel(Style.new(layout: layout.with_direction(vertical ? Layout::Direction::Column : Layout::Direction::Row)))
@@ -291,12 +341,13 @@ module Garnet::UI
       root << a
       root << handle
       root << b
-      root << Amount.new(ratio)
-      pane = SplitPane.new(first, second, a, b, handle, minimum, maximum, collapsed_extent)
+      root << Amount.new(ratio) if ratio
+      pane = SplitPane.new(first, second, a, b, handle, minimum, maximum, collapsed_extent,
+        vertical: vertical, priority: priority, auto_max: auto_max)
       root << pane
       pane.apply(root)
       return root unless resizable
-      control = SplitDivider.new(root, minimum, maximum, vertical)
+      control = SplitDivider.new(root, minimum, maximum, vertical, a)
       handle << control
       shape = vertical ? CursorShape::ResizeVertical : CursorShape::ResizeHorizontal
       handle << CursorHint.new(shape, shape)
