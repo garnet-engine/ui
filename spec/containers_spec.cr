@@ -309,15 +309,96 @@ it "sizes non-priority split sides to Yoga minimum content width and prioritizes
   wide.box(right).width.should eq(210_f32)
   wide.box(viewport).width.should eq(1218_f32)
 
-  # Dragging the divider switches smoothly to an explicit ratio override.
+  # Dragging the divider wider stores a pixel SplitExtent that persists across resizes.
   driver.refresh
   driver.router.move(163_f32, 50_f32)
   driver.router.down
   driver.router.move(253_f32, 50_f32)
   driver.router.up
   driver.refresh
-  outer[ContainerUI::Amount]?.should_not be_nil
+  outer[ContainerUI::Amount]?.should be_nil
+  outer[ContainerUI::SplitExtent]?.should_not be_nil
   driver.frame.box(left).width.should be_close(250_f32, 2_f32)
+
+  # Widening the window after dragging keeps the sidebar at its persisted pixel width
+  # and sends all extra space to the priority viewport.
+  wider = driver.root.layout(1600_f32, 400_f32)
+  wider.box(left).width.should be_close(250_f32, 2_f32)
+  wider.box(right).width.should eq(210_f32)
+  wider.box(viewport).width.should be_close(1128_f32, 2_f32)
+
+  # Dragging narrower than Yoga's content minimum clamps to the content width (no clipping),
+  # and immediately dragging wider from the divider position responds with no dead zone.
+  driver.refresh
+  driver.router.move(253_f32, 50_f32)
+  driver.router.down
+  driver.router.move(80_f32, 50_f32)
+  driver.router.up
+  driver.refresh
+  driver.frame.box(left).width.should eq(160_f32)
+
+  driver.router.move(163_f32, 50_f32)
+  driver.router.down
+  driver.router.move(193_f32, 50_f32)
+  driver.router.up
+  driver.refresh
+  driver.frame.box(left).width.should be_close(190_f32, 2_f32)
+ensure
+  driver.try &.close
+end
+
+it "persists vertical bottom-panel pixel height across resizes and collapse/expand" do
+  family = dock_test_font
+  scene = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(grow: 1_f32, min_width: 0_f32, min_height: 0_f32, basis: 0_f32)))
+  console = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(grow: 1_f32, min_width: 0_f32, min_height: 0_f32, basis: 0_f32)))
+  dock = ContainerUI::DockLayout.new([
+    ContainerUI::DockPanel.new(:scene, ContainerUI::Label.new("Scene", family), scene),
+    ContainerUI::DockPanel.new(:console, ContainerUI::Label.new("Console", family), console),
+  ], underlined_tabs: true, collapsible_panels: [:console])
+  dock.restore(ContainerUI::DockSplitState.new(
+    ContainerUI::DockStackState.new([:scene], :scene),
+    ContainerUI::DockStackState.new([:console], :console),
+    vertical: true, priority: :first, extent: 180_f32,
+  ))
+
+  driver = ContainerUI::TestDriver.new(dock.entity, 600_f32, 600_f32)
+  console_h = driver.frame.box(console).height
+  scene_h = driver.frame.box(scene).height
+  console_h.should be > 100_f32
+
+  # Resizing the window taller sends 100% of the extra height to the priority scene pane.
+  taller = driver.root.layout(600_f32, 900_f32)
+  taller.box(console).height.should eq(console_h)
+  taller.box(scene).height.should eq(scene_h + 300_f32)
+
+  # Dragging the divider updates the bottom panel's pixel extent and survives snapshot/restore.
+  driver.refresh
+  divider = driver.frame.accessibility.find!(&.role.separator?).bounds
+  driver.router.move(divider.x + 20_f32, divider.y + 3_f32)
+  driver.router.down
+  driver.router.move(divider.x + 20_f32, divider.y - 60_f32)
+  driver.router.up
+  driver.refresh
+  snap = dock.snapshot.as(ContainerUI::DockSplitState)
+  snap.extent.should_not be_nil
+  snap.extent.not_nil!.should be_close(240_f32, 3_f32)
+  resized_h = driver.frame.box(console).height
+  resized_h.should be_close(console_h + 60_f32, 3_f32)
+
+  # Collapsing and expanding preserves the resized pixel extent.
+  dock.collapse(:console, true).should be_true
+  driver.refresh
+  driver.frame.box(console).height.should eq(0_f32)
+  collapsed_snap = dock.snapshot.as(ContainerUI::DockSplitState)
+  collapsed_snap.extent.not_nil!.should be_close(240_f32, 3_f32)
+  collapsed_snap.second.as(ContainerUI::DockStackState).collapsed?.should be_true
+
+  dock.restore(collapsed_snap)
+  driver.refresh
+  driver.frame.box(console).height.should eq(0_f32)
+  dock.collapse(:console, false).should be_true
+  driver.refresh
+  driver.frame.box(console).height.should be_close(resized_h, 3_f32)
 ensure
   driver.try &.close
 end
