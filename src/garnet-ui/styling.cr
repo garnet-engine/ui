@@ -441,6 +441,24 @@ module Garnet::UI
       if (border = @borders[0]) && @borders.all? { |side| side == border }
         return if paint_uniform_border(canvas, width, height, border, theme)
       end
+      if (border = @borders[0]) && @borders[1] == border && @borders[3] == border &&
+         corners[2] == 0_f32 && corners[3] == 0_f32 && border.width > 0_f32
+        bot = @borders[2]
+        if bot.nil? || bot.width == border.width
+          bottom_col = if bot
+                         theme.resolve(bot.paint)
+                       else
+                         (@fill || background).try { |p| theme.resolve(p) }
+                       end
+          if bottom_col.is_a?(Garnet::Color) && paint_uniform_border(canvas, width, height, border, theme)
+            inset = border.width
+            if width > 2_f32 * inset
+              fill_rect(canvas, inset, height - inset, width - 2_f32 * inset, inset, bottom_col)
+            end
+            return
+          end
+        end
+      end
       if @borders.count { |side| side && side.width > 0_f32 } == 1
         return if paint_single_edge(canvas, width, height, theme)
       end
