@@ -305,3 +305,51 @@ describe U::BeforeLayout do
     calls[0].should eq(3)
   end
 end
+
+describe U::FocusId do
+  it "preserves keyboard focus across UI tree rebuilds by nearest FocusId" do
+    root = U::Widgets.panel(sized(300, 200))
+    handler1 = RecordingCanvas.new
+    handler2 = RecordingCanvas.new
+
+    mount_list = ->(h : RecordingCanvas) do
+      root.children.to_a.each { |child| U::Components.unmount(root, child) }
+      list = U::Widgets.panel(sized(200, 100))
+      list << U::Interactive.new
+      list << U::FocusId.new("sidebar-list")
+      list << U::KeyInputHost.new(h)
+      row = U::Widgets.button(style: sized(180, 28))
+      list << row
+      root << list
+      {list, row}
+    end
+
+    _list1, row1 = mount_list.call(handler1)
+    driver = U::TestDriver.new(root, 300, 200)
+    driver.router.focus_entity(row1).should be_true
+    driver.router.focused_id.should eq("sidebar-list")
+
+    # Rebuild the tree (unmounting row1 and list1, creating new list2 with same FocusId)
+    list2, _row2 = mount_list.call(handler2)
+    driver.refresh
+    driver.router.focused?.should be_true
+    driver.router.focused_id.should eq("sidebar-list")
+    list2[U::Interactive].state.focused?.should be_true
+
+    # Subsequent keys route directly to the rebuilt region's KeyInputHost
+    driver.press(I::Key::Delete).should be_true
+    handler2.strokes.map(&.key).should contain(I::Key::Delete)
+
+    # Explicit blur clears FocusId so subsequent rebuilds do not re-focus it
+    driver.router.blur
+    driver.router.focused?.should be_false
+    driver.router.focused_id.should be_nil
+    _list3, _row3 = mount_list.call(RecordingCanvas.new)
+    driver.refresh
+    driver.router.focused?.should be_false
+
+    # focus_by_id focuses directly by FocusId
+    driver.router.focus_by_id("sidebar-list").should be_true
+    driver.router.focused_id.should eq("sidebar-list")
+  end
+end

@@ -85,4 +85,15 @@ module Garnet::UI
   # rename.
   struct RequestFocus < Garnet::Component
   end
+
+  # Stable logical focus identity that survives UI tree rebuilds.
+  # When a focused element (or a descendant inside a region carrying `FocusId`)
+  # is unmounted and rebuilt on the next `Router#present`, the router restores
+  # focus to the new frame's focusable element with the same `FocusId`.
+  struct FocusId < Garnet::Component
+    getter id : String
+
+    def initialize(@id : String)
+    end
+  end
 end
