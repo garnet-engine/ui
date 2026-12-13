@@ -121,3 +121,39 @@ it "reuses cached rounded box meshes and paths across layouts with unchanged geo
 ensure
   ui.try &.close
 end
+
+it "ends each solid border at the same diagonal joins as a painted square box" do
+  edge = StyledUI::Border.new(4_f32, Garnet::Color::WHITE)
+  {
+    {StyledUI::BoxStyle.new(top: edge), {20.0, 2.0}, {0.5, 2.0}},
+    {StyledUI::BoxStyle.new(right: edge), {38.0, 12.0}, {38.0, 0.5}},
+    {StyledUI::BoxStyle.new(bottom: edge), {20.0, 22.0}, {0.5, 22.0}},
+    {StyledUI::BoxStyle.new(left: edge), {2.0, 12.0}, {2.0, 0.5}},
+  }.each do |style, middle, corner|
+    root = StyledUI::Widgets.panel
+    root << style
+    view = StyledUI::Root.new(root)
+    begin
+      paths = [] of Garnet::Vector::Path
+      stack = [view.layout(40_f32, 24_f32).drawing]
+      while drawing = stack.pop?
+        drawing.each do |op|
+          case op
+          when Garnet::Graphics::PictureOp
+            stack << op.content
+          when Garnet::Graphics::PrimitiveOp
+            if shape = op.primitive.as?(Garnet::Vector::Shape)
+              paths << shape.path
+            end
+          end
+        end
+      end
+      paths.size.should eq(1)
+      paths.first.contains?(*middle).should be_true
+      paths.first.contains?(*corner).should be_false
+      paths.first.contains?(20.0, 12.0).should be_false
+    ensure
+      view.close
+    end
+  end
+end
