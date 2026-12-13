@@ -35,19 +35,36 @@ module Garnet::UI
   # its `Style` layout (which keeps the structure: direction, grow,
   # alignment). Nil fields leave the layout's value.
   struct Spacing < Garnet::Component
-    getter padding : Float32?, gap : Float32?, width : Float32?, height : Float32?
+    getter padding : Float32?, padding_left : Float32?, padding_top : Float32?, padding_right : Float32?, padding_bottom : Float32?
+    getter gap : Float32?, width : Float32?, height : Float32?
 
-    def initialize(padding : Number? = nil, gap : Number? = nil, width : Number? = nil, height : Number? = nil)
-      @padding, @gap = padding.try(&.to_f32), gap.try(&.to_f32)
+    def initialize(padding : Number? = nil, padding_left : Number? = nil, padding_top : Number? = nil,
+                   padding_right : Number? = nil, padding_bottom : Number? = nil,
+                   gap : Number? = nil, width : Number? = nil, height : Number? = nil)
+      @padding = padding.try(&.to_f32)
+      @padding_left = padding_left.try(&.to_f32)
+      @padding_top = padding_top.try(&.to_f32)
+      @padding_right = padding_right.try(&.to_f32)
+      @padding_bottom = padding_bottom.try(&.to_f32)
+      @gap = gap.try(&.to_f32)
       @width, @height = width.try(&.to_f32), height.try(&.to_f32)
-      if {@padding, @gap, @width, @height}.any? { |value| value && !(value.finite? && value >= 0) }
+      if {@padding, @padding_left, @padding_top, @padding_right, @padding_bottom, @gap, @width, @height}.any? { |value| value && !(value.finite? && value >= 0) }
         raise ArgumentError.new("Spacing must be finite and nonnegative")
       end
     end
 
     # *layout* with these values in place of its own.
     def apply(layout : Layout::Style) : Layout::Style
-      layout.with_spacing(padding: @padding, gap: @gap, width: @width, height: @height)
+      layout.with_spacing(
+        padding: @padding,
+        padding_left: @padding_left,
+        padding_top: @padding_top,
+        padding_right: @padding_right,
+        padding_bottom: @padding_bottom,
+        gap: @gap,
+        width: @width,
+        height: @height
+      )
     end
   end
 

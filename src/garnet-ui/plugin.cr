@@ -68,14 +68,16 @@ module Garnet::UI
 
     # Wraps the tree rooted at *entity*. Lines (wheel) scroll *line_height*
     # layout units. *navigation* chooses when arrow keys belong to the UI
-    # (see `Navigation`).
+    # (see `Navigation`). *msdf_text* defaults to true so captions render via
+    # GPU MSDF quads instead of per-frame CPU vector tessellation.
     def initialize(entity : Entity, theme : Theme = Theme.dark, *, @layer : Int32 = Scene::RenderQueue::UI,
-                   @line_height : Float32 = 36_f32, @navigation : Navigation = Navigation::Focused)
+                   @line_height : Float32 = 36_f32, @navigation : Navigation = Navigation::Focused,
+                   msdf_text : Bool = true, msdf_atlas : MsdfAtlasSource? = nil)
       # Keep the UI out of camera extraction if the game adopts it into the world.
       entity << Scene::Components::ScreenSpace.new
       # The standard look, unless the tree brings its own stylesheet.
       entity << Styles.new(StyleSheet.standard(theme)) unless entity[Styles]?
-      @root = Root.new(entity, theme)
+      @root = Root.new(entity, theme, msdf_atlas, msdf_text: msdf_text)
       @router = Router.new
     end
 

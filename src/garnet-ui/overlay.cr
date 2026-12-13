@@ -88,7 +88,8 @@ module Garnet::UI
 
     # A popover anchored to *anchor*, closed (`Shown.new(false)`) until you
     # write `Shown.new(true)`; dismissing it writes `Shown.new(false)`.
-    def self.popover(root : Entity, anchor : Entity, width : Float32, height : Float32,
+    # When *height* is `nil`, the popover auto-sizes to its laid-out content.
+    def self.popover(root : Entity, anchor : Entity, width : Float32, height : Float32? = nil,
                      *, modal = false, gap = 4_f32, side : AnchorSide = AnchorSide::Bottom, align : AnchorAlign = AnchorAlign::Start) : Entity
       node = popover(anchor, width, height, modal: modal, gap: gap, side: side, align: align)
       node << Shown.new(false)
@@ -98,10 +99,14 @@ module Garnet::UI
 
     # A centered dialog, closed until you write `Shown.new(true)` (or pass
     # *open*); dismissing it writes `Shown.new(false)`.
-    def self.dialog(root : Entity, width : Float32, height : Float32,
+    def self.dialog(root : Entity, width : Float32, height : Float32? = nil,
                     *, label : String, open = false, alert = false, dismiss_outside = !alert,
                     backdrop : Garnet::Color? = Garnet::Color.new(0_f32, 0_f32, 0_f32, 0.40_f32)) : Entity
-      layout = Layout::Style.new(width: Layout::Length.points(width), height: Layout::Length.points(height), absolute: true)
+      layout = Layout::Style.new(
+        width: Layout::Length.points(width),
+        height: height.try { |value| Layout::Length.points(value) },
+        absolute: true
+      )
       node = panel(Style.new(layout: layout))
       node << CenterOverlay.new(backdrop)
       node << Modal.new
@@ -112,9 +117,13 @@ module Garnet::UI
       portal(root, node)
     end
 
-    def self.popover(anchor : Entity, width : Float32, height : Float32, *, modal = false, gap = 4_f32,
+    def self.popover(anchor : Entity, width : Float32, height : Float32? = nil, *, modal = false, gap = 4_f32,
                      side : AnchorSide = AnchorSide::Bottom, align : AnchorAlign = AnchorAlign::Start) : Entity
-      layout = Layout::Style.new(width: Layout::Length.points(width), height: Layout::Length.points(height), absolute: true)
+      layout = Layout::Style.new(
+        width: Layout::Length.points(width),
+        height: height.try { |value| Layout::Length.points(value) },
+        absolute: true
+      )
       node = panel(Style.new(layout: layout))
       node << Anchor.new(anchor, gap, side, align)
       node << Scene::Components::Z.new(-1_f32)
@@ -209,11 +218,22 @@ module Garnet::UI
     end
 
     private def scroll_extent(node : Entity, boxes : Hash(Entity, Layout::Rect)) : Float32
-      bottom = node.children.max_of? do |child|
-        box = boxes[child]?
-        box ? box.y + box.height : 0_f32
-      end || 0_f32
-      {bottom - boxes[node].height, 0_f32}.max
+      bottom = 0_f32
+      has_child = false
+      node.children.each do |child|
+        next if child.dead?
+        child_style = child[Style]?
+        next if child_style && !child_style.layout.display?
+        next if child[Shown]?.try(&.value) == false
+        next unless box = boxes[child]?
+        has_child = true
+        mb = child_style.try { |style| style.layout.margin_bottom.unit.points? ? style.layout.margin_bottom.value : 0_f32 } || 0_f32
+        edge = box.y + box.height + mb
+        bottom = edge if edge > bottom
+      end
+      return 0_f32 unless has_child
+      inset = node[Style]?.try { |style| style.layout.padding + style.layout.border } || 0_f32
+      {bottom + inset - boxes[node].height, 0_f32}.max
     end
   end
 end

@@ -119,6 +119,156 @@ module Garnet::UI
     end
   end
 
+  # :nodoc:
+  # Computes the intrinsic minimum extent of a UI subtree along an axis.
+  #
+  # By default, a container's minimum extent along an axis is constrained by
+  # the minimum computed extent of its visible in-flow contents plus its own
+  # padding and border. Configuring an explicit `min_width` (horizontal) or
+  # `min_height` (vertical) in points on a container overrides this floor
+  # along that axis (e.g., `min_height: 0` on a vertical scroll view, or a
+  # smaller explicit minimum on a clippable container).
+  module MinExtent
+    UNCONSTRAINED = Layout::Constraints.new(nil, nil, false, false)
+
+    def self.compute(entity : Entity, vertical : Bool, *, on_parent_main : Bool = true) : Float32
+      return 0_f32 if entity.dead?
+      style = entity[Style]? || return 0_f32
+      return 0_f32 unless style.layout.display?
+      return 0_f32 if entity[Shown]?.try(&.value) == false
+      layout = entity[Spacing]?.try(&.apply(style.layout)) || style.layout
+      inset = 2_f32 * (layout.padding + layout.border)
+      max_len = vertical ? layout.max_height : layout.max_width
+
+      if split = entity[SplitPane]?
+        raw = split.minimum_extent(vertical) + inset
+        return clamp_max(raw, max_len)
+      end
+
+      chrome_wrapper = !entity[DockRegion]?.nil? || !entity[DockSlot]?.nil?
+      min_len = vertical ? layout.min_height : layout.min_width
+      fixed_len = vertical ? layout.height : layout.width
+      content, has_content = measure_content(entity, layout, vertical)
+
+      resolve_axis(content, has_content, inset, min_len, fixed_len, max_len, layout.shrink, chrome_wrapper, on_parent_main)
+    end
+
+    def self.resolve_axis(content : Float32, has_content : Bool, inset : Float32,
+                          min_len : Layout::Length?, fixed_len : Layout::Length?, max_len : Layout::Length?,
+                          shrink : Float32, chrome_wrapper : Bool, on_parent_main : Bool) : Float32
+      if !chrome_wrapper && min_len
+        return min_len.percent? ? 0_f32 : min_len.value
+      end
+
+      raw = if fixed_len && !fixed_len.percent?
+              fixed_val = fixed_len.value
+              if !has_content || !on_parent_main || shrink == 0_f32
+                fixed_val
+              else
+                {fixed_val, content + inset}.min
+              end
+            else
+              content + inset
+            end
+
+      clamp_max(raw, max_len)
+    end
+
+    def self.outer(entity : Entity, vertical : Bool, *, on_parent_main : Bool = true) : Float32
+      inner = compute(entity, vertical, on_parent_main: on_parent_main)
+      style = entity[Style]? || return inner
+      layout = entity[Spacing]?.try(&.apply(style.layout)) || style.layout
+      inner + margin_extent(layout, vertical)
+    end
+
+    def self.margin_extent(layout : Layout::Style, vertical : Bool) : Float32
+      a, b = vertical ? {layout.margin_top, layout.margin_bottom} : {layout.margin_left, layout.margin_right}
+      (a.unit.points? ? a.value : 0_f32) + (b.unit.points? ? b.value : 0_f32)
+    end
+
+    def self.leaf_content(entity : Entity, layout : Layout::Style, vertical : Bool) : Tuple(Float32, Bool)
+      indicator = 0_f32
+      has_leaf = false
+      if selected = entity[Selected]?
+        has_leaf = true
+        indicator = if vertical
+                      16_f32
+                    else
+                      (selected.switch? ? 16_f32 * 1.8_f32 : 16_f32) + 6_f32
+                    end
+      end
+
+      if rich = entity[RichCaption]?.try(&.label)
+        val = if vertical
+                {rich.measure(UNCONSTRAINED).height, indicator}.max
+              else
+                w = nowrap?(entity, layout) ? rich.measure(UNCONSTRAINED).width : rich.min_word_width
+                w + indicator
+              end
+        return {val, true}
+      end
+
+      if label = entity[Caption]?.try(&.label)
+        val = if vertical
+                {label.measure(UNCONSTRAINED).height, indicator}.max
+              else
+                w = nowrap?(entity, layout) ? label.measure(UNCONSTRAINED).width : label.min_word_width
+                w + indicator
+              end
+        return {val, true}
+      end
+
+      {indicator, has_leaf}
+    end
+
+    def self.clamp_max(value : Float32, max_len : Layout::Length?) : Float32
+      return value if !max_len || max_len.percent?
+      {value, max_len.value}.min
+    end
+
+    private def self.measure_content(entity : Entity, layout : Layout::Style, vertical : Bool) : Tuple(Float32, Bool)
+      horizontal_dir = layout.direction.row? || layout.direction.row_reverse?
+      is_main_axis = (vertical && !horizontal_dir) || (!vertical && horizontal_dir)
+      child_count = 0
+      total = 0_f32
+      max_child = 0_f32
+
+      entity.children.each do |child|
+        next if child.dead?
+        child_style = child[Style]? || next
+        next unless child_style.layout.display?
+        next if child[Shown]?.try(&.value) == false
+        next if child_style.layout.absolute?
+        child_count += 1
+        ext = outer(child, vertical, on_parent_main: is_main_axis)
+        total += ext
+        max_child = ext if ext > max_child
+      end
+
+      if child_count > 0
+        if is_main_axis && !layout.wrap?
+          {total + layout.gap * (child_count - 1), true}
+        else
+          {max_child, true}
+        end
+      else
+        leaf_content(entity, layout, vertical)
+      end
+    end
+
+    private def self.nowrap?(entity : Entity, layout : Layout::Style) : Bool
+      return true if layout.shrink == 0_f32
+      return true if entity[Selected]?
+      if role = entity[Semantics]?.try(&.role)
+        case role
+        when .button?, .checkbox?, .switch?, .radio?, .tab?, .menu_item?, .combo_box?, .column_header?
+          return true
+        end
+      end
+      false
+    end
+  end
+
   # Which side of a `Widgets.split_pane` has layout priority when no explicit
   # split ratio (`Amount`) is set. The priority side grows to fill remaining
   # space (`grow: 1, basis: 0`), while the other side takes the minimum space
@@ -150,10 +300,11 @@ module Garnet::UI
 
     # Writes the pane's `Amount`, clamped to the split bounds.
     def set(value : Float32) : Nil
-      @pane << Amount.new(value.clamp(@minimum, @maximum)) if value.finite?
+      return unless value.finite?
+      lo, hi = effective_bounds
+      @pane << Amount.new(value.clamp(lo, hi))
     end
 
-    # Writes the priority split's non-priority `SplitExtent` in logical points.
     def resize(pixels : Float32) : Nil
       return unless pixels.finite?
       max_px = pane_span * max_non_priority_ratio
@@ -183,6 +334,16 @@ module Garnet::UI
       end
       current = @pane[Amount]?.try(&.value) || measured_ratio
       set(current + direction * 0.025_f32)
+    end
+
+    private def effective_bounds : Tuple(Float32, Float32)
+      if pane = @pane[SplitPane]?
+        box = @pane[Box]?.try(&.rect)
+        span = box ? (@vertical ? box.height : box.width) : 0_f32
+        pane.effective_bounds(@pane, span)
+      else
+        {@minimum, @maximum}
+      end
     end
 
     private def pane_span : Float32
@@ -217,7 +378,9 @@ module Garnet::UI
   struct SplitPane < Garnet::Component
     # :nodoc:
     class Applied
-      property state : Tuple(Float32?, Float32?, Bool, Bool)? = nil
+      property auto_state : Tuple(Float32?, Bool, Bool)? = nil
+      property state : Tuple(Float32, Bool, Bool, Float32, Float32, Float32)? = nil
+      property world_rev : UInt64? = nil
     end
 
     @applied = Applied.new
@@ -225,38 +388,123 @@ module Garnet::UI
     def initialize(@first : Entity, @second : Entity, @a : Entity, @b : Entity, @handle : Entity,
                    @minimum : Float32, @maximum : Float32, @collapsed_extent : Float32,
                    @vertical : Bool = false, @priority : SplitPriority = SplitPriority::None,
-                   @auto_max : Float32 = 0.4_f32)
+                   @auto_max : Float32 = 0.4_f32, @divider : Float32 = 6_f32)
+    end
+
+    protected def minimum_extent(vertical : Bool) : Float32
+      first_closed = !@first[Collapsed]?.nil?
+      second_closed = !@second[Collapsed]?.nil?
+      same_axis = (vertical == @vertical)
+      min_a = first_closed ? (same_axis ? @collapsed_extent : 0_f32) : MinExtent.compute(@first, vertical, on_parent_main: same_axis)
+      min_b = second_closed ? (same_axis ? @collapsed_extent : 0_f32) : MinExtent.compute(@second, vertical, on_parent_main: same_axis)
+      if same_axis
+        div = (!first_closed && !second_closed) ? @divider : 0_f32
+        min_a + min_b + div
+      else
+        {min_a, min_b}.max
+      end
+    end
+
+    protected def effective_bounds(pane : Entity, span : Float32) : Tuple(Float32, Float32)
+      first_closed = !@first[Collapsed]?.nil?
+      second_closed = !@second[Collapsed]?.nil?
+      return {@minimum, @maximum} if first_closed || second_closed || !(span.finite? && span > 0_f32)
+      min_a = MinExtent.compute(@first, @vertical, on_parent_main: true)
+      min_b = MinExtent.compute(@second, @vertical, on_parent_main: true)
+      bounds_for(min_a, min_b, span)
     end
 
     protected def apply(pane : Entity) : Nil
       amount = pane[Amount]?.try(&.value)
-      extent = pane[SplitExtent]?.try(&.value)
-      value = if amount
-                amount
-              elsif @priority.none?
-                0.5_f32
-              end
-      state = {value, extent, !@first[Collapsed]?.nil?, !@second[Collapsed]?.nil?}
-      return if state == @applied.state
+      if amount.nil? && !@priority.none?
+        @applied.state = nil
+        apply_priority(pane[SplitExtent]?.try(&.value))
+        return
+      end
+      @applied.auto_state = nil
+      value = amount || 0.5_f32
+      first_closed = !@first[Collapsed]?.nil?
+      second_closed = !@second[Collapsed]?.nil?
+      box = pane[Box]?.try(&.rect)
+      span = box ? (@vertical ? box.height : box.width) : 0_f32
+      world = pane.world
+      if world && (prev = @applied.state) && @applied.world_rev == world.revision &&
+         prev[0] == value && prev[1] == first_closed && prev[2] == second_closed && prev[5] == span
+        return
+      end
+      min_a = first_closed ? @collapsed_extent : MinExtent.compute(@first, @vertical, on_parent_main: true)
+      min_b = second_closed ? @collapsed_extent : MinExtent.compute(@second, @vertical, on_parent_main: true)
+      state = {value, first_closed, second_closed, min_a, min_b, span}
+      if state == @applied.state
+        @applied.world_rev = world.try(&.revision)
+        return
+      end
       @applied.state = state
-      first_closed, second_closed = state[2], state[3]
+
+      lo, hi = (!first_closed && !second_closed && span > 0_f32) ? bounds_for(min_a, min_b, span) : {@minimum, @maximum}
+      clamped = value.finite? ? value.clamp(lo, hi) : lo
+
+      applied_min_a, applied_min_b = if !first_closed && !second_closed
+                                       usable = span > 0_f32 ? {span - @divider, 0_f32}.max : Float32::MAX
+                                       if span > 0_f32 && min_a + min_b > usable && (min_a + min_b) > 0_f32
+                                         scale = usable / (min_a + min_b)
+                                         {min_a * scale, min_b * scale}
+                                       else
+                                         {min_a, min_b}
+                                       end
+                                     else
+                                       {first_closed ? 0_f32 : min_a, second_closed ? 0_f32 : min_b}
+                                     end
+
+      a_min_w, a_min_h = @vertical ? {0_f32, applied_min_a} : {applied_min_a, 0_f32}
+      b_min_w, b_min_h = @vertical ? {0_f32, applied_min_b} : {applied_min_b, 0_f32}
+
+      flexible_a = Layout::Style.new(grow: 1_f32, min_width: a_min_w, min_height: a_min_h, basis: Layout::Length.points(0_f32))
+      flexible_b = Layout::Style.new(grow: 1_f32, min_width: b_min_w, min_height: b_min_h, basis: Layout::Length.points(0_f32))
+      rail = Layout::Style.new(min_width: 0_f32, min_height: 0_f32, basis: Layout::Length.points(@collapsed_extent), shrink: 0_f32)
+      basis = Layout::Length.percent(clamped * 100_f32)
+      proportional = Layout::Style.new(min_width: a_min_w, min_height: a_min_h, basis: basis, shrink: 0_f32)
+      hide_when_collapsed = @collapsed_extent == 0_f32
+      a_layout = first_closed ? rail : (second_closed ? flexible_a : proportional)
+      b_layout = second_closed ? rail : flexible_b
+      @a << @a[Style].with_layout(a_layout).with_display(!(hide_when_collapsed && first_closed))
+      @b << @b[Style].with_layout(b_layout).with_display(!(hide_when_collapsed && second_closed))
+      @handle << @handle[Style].with_display(!first_closed && !second_closed)
+      @applied.world_rev = world.try(&.revision)
+    end
+
+    private def bounds_for(min_a : Float32, min_b : Float32, span : Float32) : Tuple(Float32, Float32)
+      lo = {@minimum, (min_a / span).clamp(0_f32, 1_f32)}.max
+      hi = {@maximum, ((span - @divider - min_b) / span).clamp(0_f32, 1_f32)}.min
+      if lo > hi
+        usable = {span - @divider, 0_f32}.max
+        share = if min_a + min_b > 0_f32
+                  (usable * (min_a / (min_a + min_b)) / span).clamp(@minimum, @maximum)
+                else
+                  {@minimum, @maximum}.min
+                end
+        {share, share}
+      else
+        {lo, hi}
+      end
+    end
+
+    private def apply_priority(extent : Float32?) : Nil
+      first_closed = !@first[Collapsed]?.nil?
+      second_closed = !@second[Collapsed]?.nil?
+      state = {extent, first_closed, second_closed}
+      return if state == @applied.auto_state
+      @applied.auto_state = state
       flexible = Layout::Style.new(grow: 1_f32, min_width: 0_f32, min_height: 0_f32, basis: Layout::Length.points(0_f32))
       rail = Layout::Style.new(min_width: 0_f32, min_height: 0_f32, basis: Layout::Length.points(@collapsed_extent), shrink: 0_f32)
       hide_when_collapsed = @collapsed_extent == 0_f32
-      if value
-        basis = Layout::Length.percent(value.finite? ? value.clamp(@minimum, @maximum) * 100_f32 : @minimum * 100_f32)
-        proportional = Layout::Style.new(min_width: 0_f32, min_height: 0_f32, basis: basis, shrink: 0_f32)
-        a_layout = first_closed ? rail : (second_closed ? flexible : proportional)
-        b_layout = second_closed ? rail : flexible
+      non_priority_layout = priority_side_layout(extent)
+      if @priority.first?
+        a_layout = first_closed ? rail : flexible
+        b_layout = second_closed ? rail : (first_closed ? flexible : non_priority_layout)
       else
-        non_priority_layout = priority_side_layout(extent)
-        if @priority.first?
-          a_layout = first_closed ? rail : flexible
-          b_layout = second_closed ? rail : (first_closed ? flexible : non_priority_layout)
-        else
-          a_layout = first_closed ? rail : (second_closed ? flexible : non_priority_layout)
-          b_layout = second_closed ? rail : flexible
-        end
+        a_layout = first_closed ? rail : (second_closed ? flexible : non_priority_layout)
+        b_layout = second_closed ? rail : flexible
       end
       @a << @a[Style].with_layout(a_layout).with_display(!(hide_when_collapsed && first_closed))
       @b << @b[Style].with_layout(b_layout).with_display(!(hide_when_collapsed && second_closed))
@@ -422,7 +670,7 @@ module Garnet::UI
       root << Amount.new(ratio) if ratio && (priority.none? || extent.nil?)
       root << SplitExtent.new(extent) if extent && !priority.none?
       pane = SplitPane.new(first, second, a, b, handle, minimum, maximum, collapsed_extent,
-        vertical: vertical, priority: priority, auto_max: auto_max)
+        vertical: vertical, priority: priority, auto_max: auto_max, divider: divider)
       root << pane
       pane.apply(root)
       return root unless resizable

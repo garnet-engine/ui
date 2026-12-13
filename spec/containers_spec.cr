@@ -128,6 +128,101 @@ describe "UI containers" do
   ensure
     driver.try &.close
   end
+
+  it "prevents dragging a split divider narrower than its side's intrinsic content minimum" do
+    root = ContainerUI::Widgets.panel
+    first = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(padding: 10_f32, gap: 6_f32)))
+    row = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(direction: :row, gap: 8_f32)))
+    row << ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(width: 80_f32, height: 20_f32, shrink: 0_f32)))
+    row << ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(width: 50_f32, height: 20_f32, shrink: 0_f32)))
+    first << row
+    second = ContainerUI::Widgets.panel
+    # Minimum width of `first` = 10 + 80 + 8 + 50 + 10 = 158
+    split = ContainerUI::Widgets.split_pane(first, second, 0.5_f32, layout: ContainerLayout::Style.new(grow: 1_f32))
+    root << split
+    driver = ContainerUI::TestDriver.new(root, 400_f32, 120_f32)
+    driver.frame.box(first).width.should eq(200_f32)
+    divider = driver.frame.accessibility.find!(&.role.separator?).bounds
+    driver.router.move(divider.x + 2_f32, 40_f32)
+    driver.router.down
+    # Drag far left past content minimum (x = 40 -> 0.1 of 400)
+    driver.router.move(40_f32, 40_f32)
+    driver.refresh
+    driver.frame.box(first).width.should be_close(158_f32, 0.5_f32)
+    split[ContainerUI::Amount].value.should be_close(158_f32 / 400_f32, 0.002_f32)
+    driver.router.up
+  ensure
+    driver.try &.close
+  end
+
+  it "allows shrinking narrower than contents when an explicit smaller min_width is configured" do
+    root = ContainerUI::Widgets.panel
+    first = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(min_width: 60_f32, padding: 10_f32)))
+    first << ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(width: 140_f32, height: 20_f32, shrink: 0_f32)))
+    second = ContainerUI::Widgets.panel
+    split = ContainerUI::Widgets.split_pane(first, second, 0.5_f32, layout: ContainerLayout::Style.new(grow: 1_f32))
+    root << split
+    driver = ContainerUI::TestDriver.new(root, 400_f32, 120_f32)
+    divider = driver.frame.accessibility.find!(&.role.separator?).bounds
+    driver.router.move(divider.x + 2_f32, 40_f32)
+    driver.router.down
+    driver.router.move(20_f32, 40_f32)
+    driver.refresh
+    driver.frame.box(first).width.should be_close(60_f32, 0.5_f32)
+    driver.router.up
+  ensure
+    driver.try &.close
+  end
+
+  it "prevents dragging a docked sidebar narrower than its target rows" do
+    family = dock_test_font
+    sidebar = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(
+      grow: 1_f32, min_height: 0_f32, basis: 0_f32, padding: 10_f32, gap: 6_f32)))
+    scroll = ContainerUI::Widgets.scroll_view(ContainerLayout::Style.new(grow: 1_f32, min_height: 0_f32, basis: 0_f32))
+    row = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(direction: :row, gap: 8_f32, padding: 6_f32)))
+    row << ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(width: 90_f32, height: 18_f32, shrink: 0_f32)))
+    row << ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(width: 40_f32, height: 18_f32, shrink: 0_f32)))
+    scroll << row
+    sidebar << scroll
+    # Minimum width = 10 + (6 + 90 + 8 + 40 + 6) + 10 = 170
+    dock = ContainerUI::DockLayout.new([
+      ContainerUI::DockPanel.new(:targets, ContainerUI::Label.new("Targets", family), sidebar),
+      ContainerUI::DockPanel.new(:main, ContainerUI::Label.new("Overview", family), ContainerUI::Widgets.panel),
+    ])
+    dock.dock(:targets, :main, :left, ratio: 0.4_f32).should be_true
+    driver = ContainerUI::TestDriver.new(dock.entity, 600_f32, 240_f32)
+    driver.frame.box(sidebar).width.should be_close(240_f32, 0.5_f32)
+    divider = driver.frame.accessibility.find!(&.role.separator?).bounds
+    driver.router.move(divider.x + 2_f32, 120_f32)
+    driver.router.down
+    driver.router.move(30_f32, 120_f32)
+    driver.refresh
+    driver.frame.box(sidebar).width.should be_close(170_f32, 0.5_f32)
+    driver.router.up
+  ensure
+    driver.try &.close
+  end
+
+  it "constrains default container minimum size by contents while allowing explicit smaller min_width" do
+    root = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(direction: :row)))
+    left = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(grow: 1_f32, basis: 0_f32)))
+    left << ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(width: 140_f32, height: 20_f32, shrink: 0_f32)))
+    right = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(grow: 1_f32, basis: 0_f32)))
+    right << ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: ContainerLayout::Style.new(width: 20_f32, height: 20_f32, shrink: 0_f32)))
+    root << left
+    root << right
+    driver = ContainerUI::TestDriver.new(root, 160_f32, 60_f32)
+    driver.frame.box(left).width.should be_close(140_f32, 0.5_f32)
+    driver.frame.box(right).width.should be_close(20_f32, 0.5_f32)
+
+    # Explicit smaller min_width overrides the default content minimum.
+    left << ContainerUI::Style.new(layout: ContainerLayout::Style.new(grow: 1_f32, basis: 0_f32, min_width: 0_f32))
+    driver.refresh
+    driver.frame.box(left).width.should be_close(70_f32, 0.5_f32)
+    driver.frame.box(right).width.should be_close(90_f32, 0.5_f32)
+  ensure
+    driver.try &.close
+  end
 end
 
 it "docks a captured tab across groups and preserves its live content" do
@@ -226,6 +321,37 @@ it "previews a split on the divider and clears the guide when the drag is cancel
   driver.router.up
   driver.refresh.find(role: :status).should be_empty
   dock.groups.should eq([[:scene], [:game], [:inspector]])
+ensure
+  driver.try &.close
+end
+
+it "hides and restores dock tabs via set_visible and switches away from a hidden active tab" do
+  family = dock_test_font
+  overview = ContainerUI::Widgets.panel
+  heap = ContainerUI::Widgets.panel
+  fibers = ContainerUI::Widgets.panel
+  dock = ContainerUI::DockLayout.new([
+    ContainerUI::DockPanel.new(:overview, ContainerUI::Label.new("Overview", family), overview),
+    ContainerUI::DockPanel.new(:heap, ContainerUI::Label.new("Heap", family), heap),
+    ContainerUI::DockPanel.new(:fibers, ContainerUI::Label.new("Fibers", family), fibers),
+  ])
+  dock.select(:heap).should be_true
+  driver = ContainerUI::TestDriver.new(dock.entity, 360_f32, 200_f32)
+  driver.frame.find(role: :tab).size.should eq(3)
+
+  dock.set_visible(:heap, false).should be_true
+  dock.set_visible(:fibers, false).should be_true
+  dock.visible?(:heap).should be_false
+  dock.select(:heap).should be_false
+  dock.active?(:overview).should be_true
+  frame = driver.refresh
+  frame.find(role: :tab).size.should eq(1)
+  frame.find(role: :tab, label: "Overview").size.should eq(1)
+
+  dock.set_visible(:heap, true).should be_true
+  frame = driver.refresh
+  frame.find(role: :tab).size.should eq(2)
+  frame.find(role: :tab, label: "Heap").size.should eq(1)
 ensure
   driver.try &.close
 end

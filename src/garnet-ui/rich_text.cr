@@ -9,6 +9,7 @@ module Garnet::UI
     property msdf_atlas : MsdfAtlasSource?
     @cache = {} of Float32 => Text::RichParagraph
     @drawings = {} of Tuple(Float32, Garnet::Color, UInt64) => Graphics::Drawing
+    @min_word_width : Float32? = nil
 
     def initialize(spans : Indexable(Text::RichSpan), fonts : Text::RichFontSet | Text::FontFamily,
                    size : Number = 18, @color : Garnet::Color = Garnet::Color::WHITE,
@@ -157,6 +158,11 @@ module Garnet::UI
       w = constraints.width_exact ? (constraints.width || para.width) : {para.width, constraints.width || Float32::MAX}.min
       h = constraints.height_exact ? (constraints.height || para.height) : {para.height, constraints.height || Float32::MAX}.min
       Layout::Size.new(w, h)
+    end
+
+    # Minimum horizontal width needed without breaking inside any word. Cached per label.
+    def min_word_width : Float32
+      @min_word_width ||= paragraph(1_f32).width
     end
   end
 
