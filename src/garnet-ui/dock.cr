@@ -24,10 +24,12 @@ module Garnet::UI
   end
 
   class DockSplitState < DockState
-    getter first : DockState, second : DockState, ratio : Float32
+    getter first : DockState, second : DockState, ratio : Float32?, extent : Float32?
     getter? vertical : Bool
+    getter priority : SplitPriority
 
-    def initialize(@first, @second, @ratio, @vertical = false)
+    def initialize(@first, @second, @ratio : Float32? = nil, @vertical = false,
+                   @priority : SplitPriority = SplitPriority::None, @extent : Float32? = nil)
     end
   end
 
@@ -49,20 +51,37 @@ module Garnet::UI
     private class Split < Node
       property first : Node, second : Node
       getter? vertical : Bool
-      # The split pane built for this node; its `Amount` is the live ratio.
+      getter priority : SplitPriority
+      # The split pane built for this node; its `Amount` / `SplitExtent` holds
+      # the live ratio or pixel size (both nil while auto-sizing).
       property pane : Entity? = nil
 
-      def initialize(@first, @second, @vertical, @ratio : Float32)
+      def initialize(@first, @second, @vertical, @ratio : Float32?,
+                     @priority : SplitPriority = SplitPriority::None, @extent : Float32? = nil)
       end
 
-      # The ratio the user left the pane at, or the initial one.
-      def ratio : Float32
-        @pane.try { |pane| pane[Amount]?.try(&.value) } || @ratio
+      # The ratio the user left the pane at, or the initial one (nil in auto/pixel mode).
+      def ratio : Float32?
+        if pane = @pane
+          pane[Amount]?.try(&.value)
+        else
+          @ratio
+        end
       end
 
-      # Keeps the current ratio across a rebuild.
+      # The non-priority pane's pixel extent for priority splits (nil in auto mode).
+      def extent : Float32?
+        if pane = @pane
+          pane[SplitExtent]?.try(&.value)
+        else
+          @extent
+        end
+      end
+
+      # Keeps the current ratio and pixel extent across a rebuild.
       def retain_ratio : Nil
         @ratio = ratio
+        @extent = extent
       end
     end
 
@@ -158,6 +177,14 @@ module Garnet::UI
 
     def snapshot : DockState
       capture(@layout)
+    end
+
+    # Cheap fingerprint of the live dock tree (panel grouping, active tabs,
+    # collapsed flags, and live split ratios/extents) for auto-save detection.
+    def layout_signature : UInt64
+      hasher = Crystal::Hasher.new
+      hash_node(@layout, hasher)
+      hasher.result
     end
 
     def restore(state : DockState) : Nil
@@ -262,12 +289,30 @@ module Garnet::UI
       end
     end
 
+    private def hash_node(node : Node, hasher : Crystal::Hasher) : Crystal::Hasher
+      case node
+      when Tabs
+        hasher = node.panels.hash(hasher)
+        hasher = node.active.hash(hasher)
+        node.collapsed?.hash(hasher)
+      when Split
+        hasher = node.vertical?.hash(hasher)
+        hasher = node.priority.hash(hasher)
+        hasher = node.ratio.hash(hasher)
+        hasher = node.extent.hash(hasher)
+        hasher = hash_node(node.first, hasher)
+        hash_node(node.second, hasher)
+      else
+        hasher
+      end
+    end
+
     private def capture(node : Node) : DockState
       case node
       when Tabs
         DockStackState.new(node.panels, node.active, collapsed: node.collapsed?)
       when Split
-        DockSplitState.new(capture(node.first), capture(node.second), node.ratio, node.vertical?)
+        DockSplitState.new(capture(node.first), capture(node.second), node.ratio, node.vertical?, node.priority, node.extent)
       else
         raise Error.new("Unknown dock node")
       end
@@ -281,8 +326,15 @@ module Garnet::UI
         stack.collapsed = state.collapsed?
         stack
       when DockSplitState
-        raise ArgumentError.new("Dock split ratio must be in 0.1..0.9") unless 0.1_f32 <= state.ratio <= 0.9_f32
-        Split.new(parse(state.first), parse(state.second), state.vertical?, state.ratio)
+        if ratio = state.ratio
+          raise ArgumentError.new("Dock split ratio must be in 0.1..0.9") unless 0.1_f32 <= ratio <= 0.9_f32
+        elsif state.priority.none?
+          raise ArgumentError.new("Dock split requires a ratio unless a priority side is set")
+        end
+        if ext = state.extent
+          raise ArgumentError.new("Dock split extent must be finite and nonnegative") unless ext.finite? && ext >= 0_f32
+        end
+        Split.new(parse(state.first), parse(state.second), state.vertical?, state.ratio, state.priority, state.extent)
       else
         raise ArgumentError.new("Unknown dock state")
       end
@@ -431,7 +483,7 @@ module Garnet::UI
                  end
         pane = Widgets.split_pane(first, second, node.ratio,
           vertical: node.vertical?, resizable: resizable, divider: DIVIDER_WIDTH,
-          collapsed_extent: extent,
+          collapsed_extent: extent, priority: node.priority, extent: node.extent,
           layout: Layout::Style.new(grow: 1_f32, min_width: 0_f32, min_height: 0_f32, basis: 0_f32))
         node.pane = pane
         pane
@@ -473,7 +525,7 @@ module Garnet::UI
 
       tab_list = bar
       if has_trailing
-        layout = Layout::Style.new(direction: :row, grow: 1_f32, basis: Layout::Length.points(0_f32),
+        layout = Layout::Style.new(direction: :row, grow: 1_f32, min_width: 0_f32,
           height: Layout::Length.points(30_f32), gap: @underlined_tabs ? 3_f32 : 0_f32)
         tab_list = Widgets.panel(Style.new(layout: layout, clip: true))
         bar << tab_list
@@ -488,7 +540,7 @@ module Garnet::UI
         slot << Garnet::Name.new(DockLayout.panel_anchor(id))
         region << slot
         @mounted[id] = slot
-        tab = Widgets.button(panel.title, Style.new(layout: Layout::Style.new(height: Layout::Length.points(30_f32), padding: 5_f32)))
+        tab = Widgets.button(panel.title, Style.new(layout: Layout::Style.new(height: Layout::Length.points(30_f32), padding: 5_f32, shrink: 0_f32)))
         tab << Tab.new
         tab << UnderlinedTab.new if @underlined_tabs
         tab << Semantics.new(:tab)
