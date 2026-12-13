@@ -511,7 +511,7 @@ module Garnet::UI
 
     # Returns the nearest `FocusId` of the currently focused element, if any.
     def focused_id : String?
-      return nil unless focused?
+      return unless focused?
       focus_id_for(@focused)
     end
 

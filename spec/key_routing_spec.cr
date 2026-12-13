@@ -313,7 +313,7 @@ describe U::FocusId do
     handler2 = RecordingCanvas.new
 
     mount_list = ->(h : RecordingCanvas) do
-      root.children.to_a.each { |c| U::Components.unmount(root, c) }
+      root.children.to_a.each { |child| U::Components.unmount(root, child) }
       list = U::Widgets.panel(sized(200, 100))
       list << U::Interactive.new
       list << U::FocusId.new("sidebar-list")
