@@ -378,6 +378,23 @@ module Garnet::UI
     # Increments on every routed pointer, wheel, key, text, or drop event.
     getter input_revision : UInt64 = 0_u64
 
+    # A host may reuse a static frame while this key and its other inputs are
+    # unchanged. A focused native field has a steady caret. Selection and IME
+    # preedit can change without a text revision or an input event. Custom
+    # editors control their own drawing, so return nil while one accepts text.
+    def idle_input_key : UInt64?
+      target = @focused
+      return @input_revision unless target && valid?(target)
+      entity = target.entity
+      return if entity[TextInputHost]? || entity[KeyInputHost]?.try(&.handler.accepts_text?)
+      if buffer = target.text_field.try(&.field.buffer)
+        {@input_revision, entity.object_id, buffer.object_id, buffer.revision,
+         buffer.anchor, buffer.cursor, buffer.composition}.hash
+      else
+        {@input_revision, entity.object_id}.hash
+      end
+    end
+
     def initialize(@on_error : Proc(Exception, Nil)? = nil)
     end
 

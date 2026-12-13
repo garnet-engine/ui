@@ -113,6 +113,12 @@ visual transforms or Z do not change hit testing until a new frame is presented;
 current destruction, detachment, disabled and hidden state is checked before
 every listener invocation.
 
+Hosts can compare `Router#idle_input_key` alongside scene and layout revisions
+to skip drawing an unchanged frame, even while a built-in text field has
+focus. The key tracks selection, preedit, text and routed events. A `nil`
+key means a custom input handler is editing text and needs its normal frame
+loop. Check the key again after presenting to catch requested focus changes.
+
 `Interaction#on(kind, capture: false)` returns a subscription; `close` it to
 detach the listener (`cancel` remains as a deprecated alias).
 Pointer down/up/move and click dispatch through capture, target and bubble
