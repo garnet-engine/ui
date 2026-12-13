@@ -601,8 +601,8 @@ module Garnet::UI
                entity[Graphics::Components::Clip]?.try(&.primitive.same?(existing_clip))
               # Reuse unchanged clip primitive without allocating or mutating ECS.
             else
-              clip = if rounded_clip
-                       Vector::Shape.new(decoration.not_nil!.shape(box.width, box.height), Garnet::Color::WHITE).as(Graphics::Primitive)
+              clip = if rounded_clip && decoration
+                       Vector::Shape.new(decoration.shape(box.width, box.height), Garnet::Color::WHITE).as(Graphics::Primitive)
                      else
                        Graphics::RectangleClip.new(box.width, box.height).as(Graphics::Primitive)
                      end
@@ -676,11 +676,11 @@ module Garnet::UI
                                          elsif field
                                            field.draw(canvas)
                                          elsif rich
-                                           color = foreground.try { |fg| theme.resolve(fg).as(Garnet::Color) } || rich.color
+                                           color = foreground.try { |token| theme.resolve(token).as(Garnet::Color) } || rich.color
                                            link_color = theme.color?(:primary) || Garnet::Color.new(0.25_f32, 0.55_f32, 0.95_f32, 1_f32)
                                            canvas.draw(rich.drawing({content_width - indicator_width, 1_f32}.max, color, link_color, msdf_atlas: @msdf_atlas))
                                          elsif label
-                                           color = foreground.try { |fg| theme.resolve(fg).as(Garnet::Color) } || label.color
+                                           color = foreground.try { |token| theme.resolve(token).as(Garnet::Color) } || label.color
                                            canvas.draw(label.drawing({content_width - indicator_width, 1_f32}.max, color, msdf_atlas: @msdf_atlas))
                                          elsif icon
                                            icon.draw(canvas, content_width, box.height - 2*inset, theme)
@@ -723,11 +723,11 @@ module Garnet::UI
                           elsif field
                             field.draw(canvas)
                           elsif rich
-                            color = foreground.try { |fg| theme.resolve(fg).as(Garnet::Color) } || rich.color
+                            color = foreground.try { |token| theme.resolve(token).as(Garnet::Color) } || rich.color
                             link_color = theme.color?(:primary) || Garnet::Color.new(0.25_f32, 0.55_f32, 0.95_f32, 1_f32)
                             canvas.draw(rich.drawing({content_width - indicator_width, 1_f32}.max, color, link_color, msdf_atlas: @msdf_atlas))
                           elsif label
-                            color = foreground.try { |fg| theme.resolve(fg).as(Garnet::Color) } || label.color
+                            color = foreground.try { |token| theme.resolve(token).as(Garnet::Color) } || label.color
                             canvas.draw(label.drawing({content_width - indicator_width, 1_f32}.max, color, msdf_atlas: @msdf_atlas))
                           elsif icon
                             icon.draw(canvas, content_width, box.height - 2*inset, theme)
