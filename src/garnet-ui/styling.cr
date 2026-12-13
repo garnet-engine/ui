@@ -448,7 +448,7 @@ module Garnet::UI
           bottom_col = if bot
                          theme.resolve(bot.paint)
                        else
-                         (@fill || background).try { |p| theme.resolve(p) }
+                         (@fill || background).try { |paint| theme.resolve(paint) }
                        end
           if bottom_col.is_a?(Garnet::Color) && paint_uniform_border(canvas, width, height, border, theme)
             inset = border.width

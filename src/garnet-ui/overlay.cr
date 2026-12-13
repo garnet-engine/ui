@@ -227,12 +227,12 @@ module Garnet::UI
         next if child[Shown]?.try(&.value) == false
         next unless box = boxes[child]?
         has_child = true
-        mb = child_style.try { |s| s.layout.margin_bottom.unit.points? ? s.layout.margin_bottom.value : 0_f32 } || 0_f32
+        mb = child_style.try { |style| style.layout.margin_bottom.unit.points? ? style.layout.margin_bottom.value : 0_f32 } || 0_f32
         edge = box.y + box.height + mb
         bottom = edge if edge > bottom
       end
       return 0_f32 unless has_child
-      inset = node[Style]?.try { |s| s.layout.padding + s.layout.border } || 0_f32
+      inset = node[Style]?.try { |style| style.layout.padding + style.layout.border } || 0_f32
       {bottom + inset - boxes[node].height, 0_f32}.max
     end
   end

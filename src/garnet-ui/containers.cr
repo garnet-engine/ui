@@ -498,14 +498,14 @@ module Garnet::UI
       flexible = Layout::Style.new(grow: 1_f32, min_width: 0_f32, min_height: 0_f32, basis: Layout::Length.points(0_f32))
       rail = Layout::Style.new(min_width: 0_f32, min_height: 0_f32, basis: Layout::Length.points(@collapsed_extent), shrink: 0_f32)
       hide_when_collapsed = @collapsed_extent == 0_f32
-        non_priority_layout = priority_side_layout(extent)
-        if @priority.first?
-          a_layout = first_closed ? rail : flexible
-          b_layout = second_closed ? rail : (first_closed ? flexible : non_priority_layout)
-        else
-          a_layout = first_closed ? rail : (second_closed ? flexible : non_priority_layout)
-          b_layout = second_closed ? rail : flexible
-        end
+      non_priority_layout = priority_side_layout(extent)
+      if @priority.first?
+        a_layout = first_closed ? rail : flexible
+        b_layout = second_closed ? rail : (first_closed ? flexible : non_priority_layout)
+      else
+        a_layout = first_closed ? rail : (second_closed ? flexible : non_priority_layout)
+        b_layout = second_closed ? rail : flexible
+      end
       @a << @a[Style].with_layout(a_layout).with_display(!(hide_when_collapsed && first_closed))
       @b << @b[Style].with_layout(b_layout).with_display(!(hide_when_collapsed && second_closed))
       @handle << @handle[Style].with_display(!first_closed && !second_closed)

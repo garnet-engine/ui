@@ -144,15 +144,17 @@ module Garnet::UI
 
   class Label
     getter text : String, family : Text::FontFamily, size : Float32, color : Garnet::Color
+    getter shadow : Paint?
     property msdf_atlas : MsdfAtlasSource?
     @cache = {} of Float32 => Text::Paragraph
-    @drawings = {} of Tuple(Float32, Garnet::Color, UInt64) => Graphics::Drawing
+    @drawings = {} of Tuple(Float32, Garnet::Color, Garnet::Color?, UInt64) => Graphics::Drawing
     @min_word_width : Float32? = nil
 
     # *size* is in layout units and takes any number.
     def initialize(@text : String, @family : Text::FontFamily, size : Number = 18,
                    @color : Garnet::Color = Garnet::Color::WHITE,
-                   @msdf_atlas : MsdfAtlasSource? = nil)
+                   @msdf_atlas : MsdfAtlasSource? = nil,
+                   @shadow : Paint? = nil)
       @size = size.to_f32
       raise ArgumentError.new("Invalid font size") unless @size.finite? && @size > 0 && @size <= 4096
     end
@@ -167,14 +169,32 @@ module Garnet::UI
     end
 
     def drawing(width : Float32, paint : Garnet::Color = color, *,
-                msdf_atlas : MsdfAtlasSource? = nil) : Graphics::Drawing
+                msdf_atlas : MsdfAtlasSource? = nil,
+                shadow : Garnet::Color? = nil) : Graphics::Drawing
       width = {width, 0.001_f32}.max
       paragraph = paragraph(width)
       source = msdf_atlas || @msdf_atlas
       atlas_id = source ? source.object_id : 0_u64
-      key = {width, paint, atlas_id}
+      resolved_shadow = shadow || (@shadow.is_a?(Garnet::Color) ? @shadow.as(Garnet::Color) : nil)
+      key = {width, paint, resolved_shadow, atlas_id}
       @drawings.clear if @drawings.size >= 8 && !@drawings.has_key?(key)
-      @drawings[key] ||= if source
+      @drawings[key] ||= if sh = resolved_shadow
+                           Graphics::Drawing.record do |canvas|
+                             canvas.save do
+                               canvas.translate(0.5_f32, 1.0_f32)
+                               if source
+                                 canvas.draw(msdf_paragraph_drawing(paragraph, sh, source))
+                               else
+                                 canvas.draw(paragraph.drawing(sh))
+                               end
+                             end
+                             if source
+                               canvas.draw(msdf_paragraph_drawing(paragraph, paint, source))
+                             else
+                               canvas.draw(paragraph.drawing(paint))
+                             end
+                           end
+                         elsif source
                            msdf_paragraph_drawing(paragraph, paint, source)
                          else
                            paragraph.drawing(paint)

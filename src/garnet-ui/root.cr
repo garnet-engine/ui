@@ -440,7 +440,7 @@ module Garnet::UI
           next unless node_displayed
           cstyle = child[Style]
           clayout = layout_of(child, cstyle)
-          next unless clayout.display? && !clayout.absolute?
+          next if !clayout.display? || clayout.absolute?
           vis_count += 1
           ow = cw + MinExtent.margin_extent(clayout, false)
           oh = ch + MinExtent.margin_extent(clayout, true)
@@ -477,10 +477,10 @@ module Garnet::UI
         if node_displayed && depth > 0 && vis_count > 0 && !node_layout.absolute? &&
            entity[SplitPane]?.nil? && entity[DockRegion]?.nil? && entity[DockSlot]?.nil?
           if !parent_vertical && node_layout.min_width.nil? &&
-             !(node_layout.width && !node_layout.width.not_nil!.percent?) && my_min_w > 0_f32
+             (node_layout.width.nil? || node_layout.width.try(&.percent?)) && my_min_w > 0_f32
             effective_layout = effective_layout.with_min_width(my_min_w)
           elsif parent_vertical && node_layout.min_height.nil? &&
-                !(node_layout.height && !node_layout.height.not_nil!.percent?) && my_min_h > 0_f32
+                (node_layout.height.nil? || node_layout.height.try(&.percent?)) && my_min_h > 0_f32
             effective_layout = effective_layout.with_min_height(my_min_h)
           end
         end
@@ -681,7 +681,8 @@ module Garnet::UI
                                            canvas.draw(rich.drawing({content_width - indicator_width, 1_f32}.max, color, link_color, msdf_atlas: @msdf_atlas))
                                          elsif label
                                            color = foreground.try { |token| theme.resolve(token).as(Garnet::Color) } || label.color
-                                           canvas.draw(label.drawing({content_width - indicator_width, 1_f32}.max, color, msdf_atlas: @msdf_atlas))
+                                           sh = label.shadow.try { |token| theme.resolve(token).as(Garnet::Color) }
+                                           canvas.draw(label.drawing({content_width - indicator_width, 1_f32}.max, color, msdf_atlas: @msdf_atlas, shadow: sh))
                                          elsif icon
                                            icon.draw(canvas, content_width, box.height - 2*inset, theme)
                                          end
@@ -728,7 +729,8 @@ module Garnet::UI
                             canvas.draw(rich.drawing({content_width - indicator_width, 1_f32}.max, color, link_color, msdf_atlas: @msdf_atlas))
                           elsif label
                             color = foreground.try { |token| theme.resolve(token).as(Garnet::Color) } || label.color
-                            canvas.draw(label.drawing({content_width - indicator_width, 1_f32}.max, color, msdf_atlas: @msdf_atlas))
+                            sh = label.shadow.try { |token| theme.resolve(token).as(Garnet::Color) }
+                            canvas.draw(label.drawing({content_width - indicator_width, 1_f32}.max, color, msdf_atlas: @msdf_atlas, shadow: sh))
                           elsif icon
                             icon.draw(canvas, content_width, box.height - 2*inset, theme)
                           end
