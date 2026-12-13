@@ -235,8 +235,6 @@ module Garnet::UI
                 amount
               elsif @priority.none?
                 0.5_f32
-              else
-                nil
               end
       state = {value, extent, !@first[Collapsed]?.nil?, !@second[Collapsed]?.nil?}
       return if state == @applied.state
