@@ -24,6 +24,11 @@ grapheme-safe navigation and scrolling. Use `Widgets.virtual_list(row_heights, h
 to recycle visible rows with precomputed variable heights. Fixed heights
 continue to use the count and row-height overload.
 
+For a sidebar outside a dock, use `Widgets.sidebar_toggle(:right, "Inspector",
+collapsed: true)`. Wire the click through `Interactive` and call
+`Widgets.update_sidebar_toggle(button, :right, "Inspector", collapsed: hidden)`
+when visibility changes. The icon and accessible action match `DockLayout`.
+
 `garnet-ui/ios` publishes the router's semantic snapshot as UIKit accessibility
 elements and routes activation back to the presented control. Link
 `ui/native/ios_bridge.m` with the reusable iOS host. Call
