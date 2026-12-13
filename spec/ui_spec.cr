@@ -356,6 +356,43 @@ ensure
   ui.try &.close
 end
 
+it "can idle with a focused text field until focus, input or the live buffer changes" do
+  font = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))
+  field = U::TextField.new("plan", Garnet::Text::FontFamily.new([font.as(Garnet::Text::Font)]))
+  node = U::Widgets.text_field(field)
+  root = U::Widgets.panel
+  root << node
+  ui = U::Root.new(root)
+  router = U::Router.new
+  router.present(ui.layout(240_f32, 110_f32))
+  initial = router.idle_input_key
+  node << U::RequestFocus.new
+  router.present(ui.layout(240_f32, 110_f32))
+  router.editing_text?.should be_true
+  focused = router.idle_input_key
+  focused.should_not be_nil
+  focused.should_not eq(initial)
+  router.present(ui.layout(240_f32, 110_f32))
+  router.idle_input_key.should eq(focused)
+
+  field.buffer.select(0, 4)
+  selected = router.idle_input_key
+  selected.should_not eq(focused)
+  field.buffer.preedit("案")
+  router.idle_input_key.should_not eq(selected)
+  field.buffer.cancel_composition
+  router.idle_input_key.should eq(selected)
+  field.buffer.replace_all("edit")
+  field.buffer.select(0, 4)
+  changed = router.idle_input_key
+  changed.should_not eq(selected)
+  router.text_input("go").should be_true
+  router.idle_input_key.should_not eq(changed)
+ensure
+  router.try &.close
+  ui.try &.close
+end
+
 it "selects text through the transformed geometry of the presented field" do
   font = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))
   family = Garnet::Text::FontFamily.new([font.as(Garnet::Text::Font)])

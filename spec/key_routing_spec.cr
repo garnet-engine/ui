@@ -220,6 +220,7 @@ describe U::KeyInputHandler do
 
     canvas.accepts_text = true
     ui.router.editing_text?.should be_true
+    ui.router.idle_input_key.should be_nil
     devices.text("c")
     devices.key(:j, :press)
     world.frame(0_f32)
@@ -252,6 +253,7 @@ describe U::KeyInputHandler do
     driver = U::TestDriver.new(entity, 300, 200)
     driver.router.focus_entity(field).should be_true
     driver.router.key_focused?.should be_false
+    driver.router.idle_input_key.should be_nil
     driver.press(I::Key::Delete).should be_false
     canvas.strokes.should be_empty
     driver.type("x").should be_true
