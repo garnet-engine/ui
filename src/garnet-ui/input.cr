@@ -347,7 +347,8 @@ module Garnet::UI
     # that button's moves, release and cancel (pointer capture).
     @captures = {} of Garnet::Input::MouseButton => Region
     @focused : Region?
-    @modal_history = [] of Tuple(Entity, Entity?)
+    @focused_ids = [] of String
+    @modal_history = [] of Tuple(Entity, Entity?, Array(String))
     @known = Set(Interaction).new
     @x = 0_f32
     @y = 0_f32
@@ -490,9 +491,28 @@ module Garnet::UI
       focused_ok
     end
 
+    # Programmatically focuses the focusable element with `FocusId` *id* in the current frame.
+    def focus_by_id(id : String) : Bool
+      focused_ok = false
+      process do
+        prune
+        if (frame = @frame) && (target = region_for_focus_id(frame, id))
+          focus(target)
+          focused_ok = true
+        end
+      end
+      focused_ok
+    end
+
     # Reports whether a valid control currently has keyboard focus.
     def focused? : Bool
       !!@focused.try { |target| valid?(target) }
+    end
+
+    # Returns the nearest `FocusId` of the currently focused element, if any.
+    def focused_id : String?
+      return nil unless focused?
+      focus_id_for(@focused)
     end
 
     # Reports whether text editing or an active modal claims keyboard input.
@@ -517,13 +537,18 @@ module Garnet::UI
         @known = interactions
         previous_modal = @frame.try(&.modal)
         next_modal = frame.modal
+        live_focus_ids = focus_ids_for(@focused)
+        prev_focus_ids = live_focus_ids.empty? ? @focused_ids.dup : live_focus_ids
         restore = nil.as(Entity?)
+        restore_focus_ids = [] of String
         unless previous_modal.same?(next_modal)
           if next_modal && !@modal_history.any? { |entry| entry[0].same?(next_modal) }
-            @modal_history << {next_modal, @focused.try(&.entity)}
+            @modal_history << {next_modal, @focused.try(&.entity), prev_focus_ids}
           else
             until @modal_history.empty? || @modal_history.last[0].same?(next_modal)
-              restore = @modal_history.pop[1]
+              entry = @modal_history.pop
+              restore = entry[1]
+              restore_focus_ids = entry[2]
             end
           end
         end
@@ -532,12 +557,25 @@ module Garnet::UI
         @pressed = updated_region(frame, @pressed)
         @captures.each { |button, region| @captures[button] = updated_region(frame, region) || region }
         prune
-        if restore
-          target = frame.region_for(restore).try { |region| region if frame.valid?(region) }
+        if restore || !restore_focus_ids.empty?
+          target = restore.try { |ent| frame.region_for(ent).try { |region| region if frame.valid?(region) } } ||
+                   region_for_any_focus_id(frame, restore_focus_ids)
           focus(target) if target
         elsif next_modal && !previous_modal.same?(next_modal)
           target = frame.eligible_interactive_regions.find { |region| frame.valid?(region) && region.interaction.not_nil!.focusable? }
           focus(target) if target
+        elsif @focused.nil? && !prev_focus_ids.empty?
+          if rebuilt = region_for_any_focus_id(frame, prev_focus_ids)
+            @focused = rebuilt
+            @focused_ids = focus_ids_for(rebuilt)
+            rebuilt.interaction.not_nil!.focused = true
+          else
+            @focused_ids.clear
+          end
+        elsif @focused.nil?
+          @focused_ids.clear
+        else
+          @focused_ids = focus_ids_for(@focused)
         end
         requested = frame.eligible_interactive_regions.find do |region|
           region.entity[RequestFocus]? && frame.valid?(region) && region.interaction.not_nil!.focusable?
@@ -1084,6 +1122,40 @@ module Garnet::UI
 
     # The `KeyInputHandler`s along the focused path, innermost first; none
     # while a text field has focus.
+    private def focus_ids_for(region : Region?) : Array(String)
+      ids = [] of String
+      return ids unless region
+      region.raw_path.reverse_each do |entity|
+        next if entity.dead?
+        if fid = entity[FocusId]?
+          ids << fid.id
+        end
+      end
+      ids
+    end
+
+    private def focus_id_for(region : Region?) : String?
+      focus_ids_for(region).first?
+    end
+
+    private def region_for_focus_id(frame : Frame, id : String) : Region?
+      frame.eligible_interactive_regions.find do |region|
+        !region.entity.dead? &&
+          region.entity[FocusId]?.try(&.id) == id &&
+          frame.valid?(region) &&
+          region.interaction.not_nil!.focusable?
+      end
+    end
+
+    private def region_for_any_focus_id(frame : Frame, ids : Array(String)) : Region?
+      ids.each do |id|
+        if region = region_for_focus_id(frame, id)
+          return region
+        end
+      end
+      nil
+    end
+
     private def key_handlers : Array(KeyInputHandler)
       handlers = [] of KeyInputHandler
       target = @focused || return handlers
@@ -1170,9 +1242,13 @@ module Garnet::UI
     end
 
     private def focus(target : Region?)
+      if target.nil?
+        @focused_ids.clear
+      end
       return if @focused.try(&.entity) == target.try(&.entity)
       old = @focused
       @focused = target
+      @focused_ids = (target && valid?(target)) ? focus_ids_for(target) : [] of String
       if old
         old.interaction.not_nil!.focused = false
         old.text_field.try(&.field.buffer.cancel_composition)
