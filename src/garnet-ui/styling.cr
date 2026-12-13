@@ -541,6 +541,12 @@ module Garnet::UI
     end
 
     private def paint_single_edge(canvas, width : Float32, height : Float32, theme : Theme) : Bool
+      # The neighboring edges own the triangles at the ends of a square
+      # side, even when they have no paint. Use the same joins for all paints.
+      if corners == SQUARE
+        paint_square_edge(canvas, width, height, theme)
+        return true
+      end
       @borders.each_with_index do |border, side|
         next unless border && border.width > 0_f32
         resolved = theme.resolve(border.paint)
@@ -552,10 +558,6 @@ module Garnet::UI
           when 2 then fill_rect(canvas, 0_f32, {height - bw, 0_f32}.max, width, {bw, height}.min, resolved)
           when 3 then fill_rect(canvas, 0_f32, 0_f32, {bw, width}.min, height, resolved)
           end
-          return true
-        end
-        if corners == SQUARE
-          paint_square_edge(canvas, width, height, theme)
           return true
         end
       end

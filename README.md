@@ -338,7 +338,9 @@ Attach `UI::BoxStyle` to a panel, label, or control for solid and gradient
 fills, theme colors, rounded corners, per-side borders, outlines and
 shadows. Set `Style.clip` to use the same rounded boundary for drawing
 and pointer routing. Border decoration is paint. Use the layout border
-and padding fields to reserve content space.
+and padding fields to reserve content space. A single border on a
+square box follows the diagonal joins with its neighboring sides,
+including when those sides are transparent.
 
 ```crystal
 alias U = Garnet::UI
