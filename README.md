@@ -20,7 +20,12 @@ The GLFW adapter routes D-pad focus, A activation and
 B dismissal alongside the keyboard and pointer paths.
 
 Use `TextField.new(..., multiline: true)` for a wrapping editor with
-grapheme-safe navigation and scrolling. Use `Widgets.virtual_list(row_heights, height)`
+grapheme-safe navigation and scrolling. Attach `SubmitOnEnter.new { send_draft }`
+to a text field widget to submit on Enter after input dispatch. Shift+Enter
+still inserts a newline in a multiline field. Pasting text and accepting an
+IME composition never trigger submission.
+
+Use `Widgets.virtual_list(row_heights, height)`
 to recycle visible rows with precomputed variable heights. Fixed heights
 continue to use the count and row-height overload.
 

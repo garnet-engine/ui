@@ -946,7 +946,10 @@ module Garnet::UI
               next
             end
             buffer = field.buffer
-            if buffer.multiline? || !(command.up? || command.down? || command.newline?)
+            if command.newline? && !extend_selection && (submit = target.entity[SubmitOnEnter]?)
+              @deferred << submit.callback unless buffer.composition
+              handled = true
+            elsif buffer.multiline? || !(command.up? || command.down? || command.newline?)
               buffer.command(command, extend_selection: extend_selection)
               handled = true
             end

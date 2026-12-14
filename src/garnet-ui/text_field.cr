@@ -395,6 +395,15 @@ module Garnet::UI
     end
   end
 
+  # Opt a text field into submitting on Enter. Shift+Enter still edits the
+  # buffer, and accepting marked text never submits the field.
+  struct SubmitOnEnter < Garnet::Component
+    getter callback : Proc(Nil)
+
+    def initialize(&@callback : -> Nil)
+    end
+  end
+
   # Geometry retained by the presented UI frame.
   struct TextFieldFrame
     getter field : TextField

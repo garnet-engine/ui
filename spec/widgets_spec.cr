@@ -12,6 +12,51 @@ private def widget_family
 end
 
 describe "UI widget builders" do
+  it "keeps ordinary multiline Enter and routes Shift+Enter through the field's editing history" do
+    root = WidgetUI::Widgets.panel
+    field = WidgetUI::TextField.new("one", widget_family, multiline: true)
+    input = WidgetUI::Widgets.text_field(field)
+    root << input
+    driver = WidgetUI::TestDriver.new(root, 240, 140)
+    driver.key(:tab)
+    driver.key(:enter)
+    field.buffer.text.should eq("one\n")
+    driver.press(:enter, :shift).should be_true
+    field.buffer.text.should eq("one\n\n")
+    driver.router.text_command(:undo).should be_true
+    field.buffer.text.should eq("one\n")
+  ensure
+    driver.try &.close
+  end
+
+  it "defers an opt-in Enter submission and leaves composition, Shift+Enter and pasted newlines alone" do
+    root = WidgetUI::Widgets.panel
+    field = WidgetUI::TextField.new("", widget_family, multiline: true)
+    input = WidgetUI::Widgets.text_field(field)
+    root << input
+    driver = WidgetUI::TestDriver.new(root, 240, 140)
+    sent = [] of String
+    router = driver.router
+    input << WidgetUI::SubmitOnEnter.new do
+      sent << field.buffer.text
+      router.blur
+    end
+    driver.key(:tab)
+    driver.type("one\ntwo")
+    driver.press(:enter, :shift).should be_true
+    router.text_preedit("仮")
+    driver.press(:enter).should be_true
+    field.buffer.composition.should eq("仮")
+    sent.should be_empty
+    driver.type("仮")
+    router.idle_input_key.should_not be_nil
+    driver.key(:enter)
+    sent.should eq(["one\ntwo\n仮"])
+    router.editing_text?.should be_false
+  ensure
+    driver.try &.close
+  end
+
   it "selects a menu item using only keyboard input" do
     root = WidgetUI::Widgets.panel
     family = widget_family
