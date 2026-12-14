@@ -120,6 +120,23 @@ describe "UI containers" do
     driver.try &.close
   end
 
+  it "honors the far pane's minimum immediately and restores its ratio on the first larger frame" do
+    fill = ContainerLayout::Style.new(grow: 1, basis: 0, min_width: 0, min_height: 0)
+    scene = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: fill))
+    inspector = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: fill.with_min_width(248_f32)))
+    split = ContainerUI::Widgets.split_pane(scene, inspector, 0.75_f32)
+    driver = ContainerUI::TestDriver.new(split, 1440, 820)
+    driver.frame.box(scene).width.should eq(1080_f32)
+    small = driver.root.layout(710_f32, 820_f32)
+    small.box(scene).width.should eq(456_f32)
+    small.box(inspector).width.should eq(248_f32)
+    large = driver.root.layout(1440_f32, 820_f32)
+    large.box(scene).width.should eq(1080_f32)
+    large.box(inspector).width.should eq(354_f32)
+  ensure
+    driver.try &.close
+  end
+
   it "updates a vertical percentage after resizing the containing column" do
     fill = ContainerUI::Style.new(layout: ContainerLayout::Style.new(grow: 1, basis: 0, min_height: 0))
     first, second = ContainerUI::Widgets.panel(fill), ContainerUI::Widgets.panel(fill)
