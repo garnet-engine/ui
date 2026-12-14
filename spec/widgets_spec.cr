@@ -12,6 +12,67 @@ private def widget_family
 end
 
 describe "UI widget builders" do
+  it "breaks overlong rich text on grapheme boundaries only when requested" do
+    family = widget_family
+    text = "ve\u0301ry_long_identifier"
+    style = Garnet::Text::SpanStyle.new(link: "target")
+    original = WidgetUI::RichLabel.new([Garnet::Text::RichSpan.new(text, style)], family, 15)
+    original.paragraph(80_f32).width.should be > 80
+    wrapped = original.with_word_breaks
+    short = wrapped.paragraph(80_f32)
+    short.width.should be <= 80
+    short.lines.flat_map(&.runs).map(&.span.text).join.should eq(text)
+    short.lines.flat_map(&.runs).map(&.span.text).should contain("e\u0301")
+    short.link_regions.map(&.[0]).uniq!.should eq(["target"])
+    wrapped.paragraph(400_f32).lines.first.runs.size.should eq(1)
+    wrapped.paragraph(80_f32).should be(short)
+  end
+
+  it "keeps ordinary multiline Enter and routes Shift+Enter through the field's editing history" do
+    root = WidgetUI::Widgets.panel
+    field = WidgetUI::TextField.new("one", widget_family, multiline: true)
+    input = WidgetUI::Widgets.text_field(field)
+    root << input
+    driver = WidgetUI::TestDriver.new(root, 240, 140)
+    driver.key(:tab)
+    driver.key(:enter)
+    field.buffer.text.should eq("one\n")
+    driver.press(:enter, :shift).should be_true
+    field.buffer.text.should eq("one\n\n")
+    driver.router.text_command(:undo).should be_true
+    field.buffer.text.should eq("one\n")
+  ensure
+    driver.try &.close
+  end
+
+  it "defers an opt-in Enter submission and leaves composition, Shift+Enter and pasted newlines alone" do
+    root = WidgetUI::Widgets.panel
+    field = WidgetUI::TextField.new("", widget_family, multiline: true)
+    input = WidgetUI::Widgets.text_field(field)
+    root << input
+    driver = WidgetUI::TestDriver.new(root, 240, 140)
+    sent = [] of String
+    router = driver.router
+    input << WidgetUI::SubmitOnEnter.new do
+      sent << field.buffer.text
+      router.blur
+    end
+    driver.key(:tab)
+    driver.type("one\ntwo")
+    driver.press(:enter, :shift).should be_true
+    router.text_preedit("仮")
+    driver.press(:enter).should be_true
+    field.buffer.composition.should eq("仮")
+    sent.should be_empty
+    driver.type("仮")
+    router.idle_input_key.should_not be_nil
+    driver.key(:enter)
+    sent.should eq(["one\ntwo\n仮"])
+    router.editing_text?.should be_false
+  ensure
+    driver.try &.close
+  end
+
   it "selects a menu item using only keyboard input" do
     root = WidgetUI::Widgets.panel
     family = widget_family
@@ -137,6 +198,29 @@ it "keeps command palette items inside modal bounds and supports keyboard naviga
   driver.key(:escape)
   called.should eq([12, 15])
   palette[WidgetUI::Shown].shown?.should be_false
+ensure
+  driver.try &.close
+end
+
+it "lets a table wrap rich cells to the width of its parent and sorts the rendered rows" do
+  family = widget_family
+  root = WidgetUI::Widgets.panel
+  title = WidgetUI::RichLabel.new([Garnet::Text::RichSpan.new("Port", Garnet::Text::SpanStyle.new(bold: true))], family, 14)
+  labels = ["Warm waters at Port Solis", "Baloa"].map do |text|
+    WidgetUI::RichLabel.new([Garnet::Text::RichSpan.new(text)], family, 14, align: :end)
+  end
+  column = WidgetUI::TableColumn(WidgetUI::RichLabel).rich(title) { |label| label }
+  root << WidgetUI::Widgets.data_table(labels, [column], family)
+  driver = WidgetUI::TestDriver.new(root, 106, 300)
+  header = driver.frame.find(role: :column_header, label: "Port").first
+  header[WidgetUI::RichCaption].label.should be(title)
+  cell = driver.frame.find(role: :cell).first
+  cell[WidgetUI::RichCaption].label.should be(labels.first)
+  small = driver.frame.box(cell).height
+  small.should be > 26
+  driver.root.layout(300_f32, 300_f32).box(cell).height.should be < small
+  driver.click(role: :column_header, label: "Port")
+  driver.frame.find(role: :cell).first[WidgetUI::RichCaption].label.should be(labels.last)
 ensure
   driver.try &.close
 end

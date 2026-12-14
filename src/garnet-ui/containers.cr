@@ -441,8 +441,9 @@ module Garnet::UI
       end
       @applied.state = state
 
-      lo, hi = (!first_closed && !second_closed && span > 0_f32) ? bounds_for(min_a, min_b, span) : {@minimum, @maximum}
-      clamped = value.finite? ? value.clamp(lo, hi) : lo
+      # The box still describes the previous frame. Let flex layout enforce
+      # each side's minimum against the incoming size in this frame.
+      clamped = value.finite? ? value.clamp(@minimum, @maximum) : @minimum
 
       applied_min_a, applied_min_b = if !first_closed && !second_closed
                                        usable = span > 0_f32 ? {span - @divider, 0_f32}.max : Float32::MAX
@@ -462,8 +463,12 @@ module Garnet::UI
       flexible_a = Layout::Style.new(grow: 1_f32, min_width: a_min_w, min_height: a_min_h, basis: Layout::Length.points(0_f32))
       flexible_b = Layout::Style.new(grow: 1_f32, min_width: b_min_w, min_height: b_min_h, basis: Layout::Length.points(0_f32))
       rail = Layout::Style.new(min_width: 0_f32, min_height: 0_f32, basis: Layout::Length.points(@collapsed_extent), shrink: 0_f32)
-      basis = Layout::Length.percent(clamped * 100_f32)
-      proportional = Layout::Style.new(min_width: a_min_w, min_height: a_min_h, basis: basis, shrink: 0_f32)
+      # Yoga caches a percentage flex basis in pixels on retained nodes.
+      # A percentage dimension follows the current parent even if the only
+      # change is a sibling opening or closing outside this entire split.
+      share = Layout::Length.percent(clamped * 100_f32)
+      proportional = Layout::Style.new(min_width: a_min_w, min_height: a_min_h, shrink: 1_f32,
+        width: @vertical ? nil : share, height: @vertical ? share : nil)
       hide_when_collapsed = @collapsed_extent == 0_f32
       a_layout = first_closed ? rail : (second_closed ? flexible_a : proportional)
       b_layout = second_closed ? rail : flexible_b

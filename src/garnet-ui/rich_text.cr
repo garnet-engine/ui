@@ -14,7 +14,7 @@ module Garnet::UI
     def initialize(spans : Indexable(Text::RichSpan), fonts : Text::RichFontSet | Text::FontFamily,
                    size : Number = 18, @color : Garnet::Color = Garnet::Color::WHITE,
                    @align : Text::TextAlign = Text::TextAlign::Start,
-                   @msdf_atlas : MsdfAtlasSource? = nil)
+                   @msdf_atlas : MsdfAtlasSource? = nil, *, @wrap_long_words = false)
       @spans = spans.to_a
       @fonts = fonts.is_a?(Text::RichFontSet) ? fonts : Text::RichFontSet.new(fonts)
       @size = size.to_f32
@@ -33,13 +33,26 @@ module Garnet::UI
       @spans.map(&.text).join
     end
 
+    # Keep the original label's layout policy and caches untouched.
+    def with_word_breaks : self
+      return self if @wrap_long_words
+      self.class.new(@spans, @fonts, @size, @color, @align, @msdf_atlas, wrap_long_words: true)
+    end
+
     def paragraph(width : Float32) : Text::RichParagraph
       width = {width, 0.001_f32}.max
       if @cache.size >= 8 && !@cache.has_key?(width)
         @cache.clear
         @drawings.clear
       end
-      @cache[width] ||= Text::RichParagraph.layout(@spans, @fonts, Text::ParagraphStyle.new(@size, width, align: @align))
+      @cache[width] ||= begin
+        words = Text::RichParagraph.layout(@spans, @fonts, Text::ParagraphStyle.new(@size, width, align: @align))
+        if @wrap_long_words && words.width > width && width >= @size
+          Text::RichParagraph.layout(@spans, @fonts, Text::ParagraphStyle.new(@size, width, wrap: :grapheme, align: @align))
+        else
+          words
+        end
+      end
     end
 
     def drawing(width : Float32, paint : Garnet::Color = @color,

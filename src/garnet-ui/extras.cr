@@ -1,5 +1,10 @@
 module Garnet::UI
-  record TableColumn(T), title : String, text : Proc(T, String), compare : Proc(T, T, Int32)? = nil
+  record TableColumn(T), title : String, text : Proc(T, String), compare : Proc(T, T, Int32)? = nil,
+    header : RichLabel? = nil, rich_text : Proc(T, RichLabel)? = nil do
+    def self.rich(title : RichLabel, compare : Proc(T, T, Int32)? = nil, &render : T -> RichLabel) : self
+      new(title.plain_text, ->(row : T) { render.call(row).plain_text }, compare, title, render)
+    end
+  end
 
   class TreeItem
     getter id : Symbol, title : Label, children : Indexable(TreeItem)
@@ -217,10 +222,14 @@ module Garnet::UI
       node
     end
 
+    # Omit height to flow a small table inside another scroll view. In that
+    # case row_height is a minimum and each row fits its tallest wrapped cell.
     def self.data_table(rows : Indexable(T), columns : Indexable(TableColumn(T)), family : Text::FontFamily,
-                        *, height : Float32, row_height = 26_f32) : Entity forall T
-      raise ArgumentError.new("A data table requires columns and room for its rows") unless columns.size > 0 && height > row_height
-      table = panel
+                        *, height : Float32? = nil, row_height = 26_f32) : Entity forall T
+      if columns.empty? || !row_height.finite? || row_height <= 0 || (height && height <= row_height)
+        raise ArgumentError.new("A data table requires columns and room for its rows")
+      end
+      table = panel(Style.new(layout: Layout::Style.new(shrink: 0, min_width: 0)))
       table << Semantics.new(:table)
       headings = panel(Style.new(layout: Layout::Style.new(direction: :row, shrink: 0_f32)))
       table << headings
@@ -229,47 +238,65 @@ module Garnet::UI
       order_revision = 0_u64
       sort_index = nil.as(Int32?)
       ascending = true
-      cell_style = Style.new(layout: Layout::Style.new(grow: 1_f32, basis: Layout::Length.points(0_f32),
-        height: Layout::Length.points(row_height), padding: 3_f32), clip: true)
+      cell_style = Style.new(layout: Layout::Style.new(grow: 1, basis: 0, min_width: 0,
+        min_height: row_height, height: height ? row_height : nil, padding: 3), clip: true)
       columns.each_with_index do |column, index|
-        header = button(Label.new(column.title, family, 15_f32), cell_style)
+        header = button(style: cell_style)
+        if title = column.header
+          header << RichCaption.new(title)
+        else
+          header << Caption.new(Label.new(column.title, family, 15_f32))
+        end
         header << TableHeader.new
         header << Semantics.new(:column_header)
         header[Interactive].state.on(:click) do |event|
           event.defer do
             ascending = sort_index == index ? !ascending : true
             sort_index = index
-            order = column.compare
-            sorted = source.each_with_index.to_a.sort do |(a, ai), (b, bi)|
-              sign = order ? order.call(a, b) : column.text.call(a) <=> column.text.call(b)
-              if sign.zero?
-                ai <=> bi
-              else
-                ascending ? sign : (0 <=> sign)
-              end
-            end
-            ordered = sorted.map(&.[0])
+            ordered = sorted_rows(source, column, ascending)
             order_revision &+= 1
             nil
           end
         end
         headings << header
       end
-      body = virtual_list(source.size, row_height, height - row_height) do |slot|
-        row = panel(Style.new(layout: Layout::Style.new(direction: :row)))
+      build_row = ->(index : Proc(Int32)) do
+        row = panel(Style.new(layout: Layout::Style.new(direction: :row, shrink: 0)))
         row << Semantics.new(:row)
         columns.each do |column|
           cell = panel(cell_style)
           cell << Semantics.new(:cell)
           cell << TableCell.new
-          cell << Caption.new(Label.new("", family, 14_f32))
-          cell << Bind.text { column.text.call(ordered[slot[RowIndex].value]) }
+          if render = column.rich_text
+            cell << Bind.apply(-> { render.call(ordered[index.call]) },
+              -> { (order_revision << 32) | index.call.to_u64 }) do |target, label|
+              target << RichCaption.new(label)
+            end
+          else
+            cell << Caption.new(Label.new("", family, 14_f32))
+            cell << Bind.text { column.text.call(ordered[index.call]) }
+          end
           row << cell
         end
         row
       end
-      table << body
+      if height
+        table << virtual_list(source.size, row_height, height - row_height) do |slot|
+          build_row.call(-> { slot[RowIndex].value })
+        end
+      else
+        source.size.times { |index| table << build_row.call(-> { index }) }
+      end
       table
+    end
+
+    private def self.sorted_rows(source : Array(T), column : TableColumn(T), ascending : Bool) : Array(T) forall T
+      order = column.compare
+      sorted = source.each_with_index.to_a.sort do |(a, ai), (b, bi)|
+        sign = order ? order.call(a, b) : column.text.call(a) <=> column.text.call(b)
+        sign.zero? ? (ai <=> bi) : (ascending ? sign : (0 <=> sign))
+      end
+      sorted.map(&.[0])
     end
 
     # Independent toggles; each item's `Checked` starts from *selected* (indices).

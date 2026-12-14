@@ -20,7 +20,12 @@ The GLFW adapter routes D-pad focus, A activation and
 B dismissal alongside the keyboard and pointer paths.
 
 Use `TextField.new(..., multiline: true)` for a wrapping editor with
-grapheme-safe navigation and scrolling. Use `Widgets.virtual_list(row_heights, height)`
+grapheme-safe navigation and scrolling. Attach `SubmitOnEnter.new { send_draft }`
+to a text field widget to submit on Enter after input dispatch. Shift+Enter
+still inserts a newline in a multiline field. Pasting text and accepting an
+IME composition never trigger submission.
+
+Use `Widgets.virtual_list(row_heights, height)`
 to recycle visible rows with precomputed variable heights. Fixed heights
 continue to use the count and row-height overload.
 
@@ -652,8 +657,19 @@ count source (`virtual_list(-> { rows.size }, 24_f32)`, or
 `gui.virtual_list` in a build), it reads the count before every layout, fills
 its container and adds slots when it grows taller, so a tree or log of any
 length keeps only its visible rows as entities.
-`data_table` uses this list and sorts from its column headers.
-`split_pane` provides pointer and keyboard resizing. `DockLayout` groups
+`data_table` uses this list and sorts from its column headers. For a small
+table inside an existing scroll view, omit `height:` so the rows grow to
+fit wrapped cells. `TableColumn(T).rich(heading) { |row| row.label }` takes
+a `RichLabel` for the heading and each cell. Sorting uses their plain text
+unless you supply a comparator.
+
+For narrow columns, `label.with_word_breaks` or `RichLabel.new(...,
+wrap_long_words: true)` allows grapheme wrapping when word wrapping alone
+would clip text. The default keeps long words intact.
+
+`split_pane` provides pointer and keyboard resizing. Nested splits size
+their percentage shares against the space remaining after outer sidebars
+open, close or resize. `DockLayout` groups
 panels into draggable tabs, keeps content mounted across moves, and exposes
 a layout snapshot for game or tool code to store and restore. Each panel
 can set drag, drop, stacking, and per-axis resize policies.
