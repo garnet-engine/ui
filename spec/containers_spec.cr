@@ -93,6 +93,46 @@ describe "UI containers" do
     driver.try &.close
   end
 
+  it "reflows nested proportional panes when a sibling opens, resizes or closes" do
+    fill = ContainerLayout::Style.new(grow: 1, basis: 0, min_width: 0, min_height: 0)
+    app = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: fill))
+    viewport = ContainerUI::Widgets.panel
+    inspector = ContainerUI::Widgets.panel
+    app << ContainerUI::Widgets.split_pane(viewport, inspector, 0.75_f32, layout: fill)
+    sidebar = ContainerUI::Widgets.panel(ContainerUI::Style.new(layout: fill))
+    sidebar << ContainerUI::Collapsed.new
+    split = ContainerUI::Widgets.split_pane(app, sidebar, nil, priority: :first, extent: 384_f32,
+      collapsed_extent: 0_f32, layout: fill)
+    driver = ContainerUI::TestDriver.new(split, 1440, 900)
+    driver.frame.box(viewport).width.should eq(1080_f32)
+    sidebar.delete(ContainerUI::Collapsed)
+    [384_f32, 430_f32, 290_f32].each do |extent|
+      split << ContainerUI::SplitExtent.new(extent)
+      frame = driver.refresh
+      width = 1440 - extent - 6
+      frame.box(app).width.should eq(width)
+      frame.box(viewport).width.should be_close(width * 0.75, 0.1)
+      frame.box(inspector).width.should be_close(width * 0.25 - 6, 0.1)
+    end
+    sidebar << ContainerUI::Collapsed.new
+    driver.refresh.box(viewport).width.should eq(1080_f32)
+  ensure
+    driver.try &.close
+  end
+
+  it "updates a vertical percentage after resizing the containing column" do
+    fill = ContainerUI::Style.new(layout: ContainerLayout::Style.new(grow: 1, basis: 0, min_height: 0))
+    first, second = ContainerUI::Widgets.panel(fill), ContainerUI::Widgets.panel(fill)
+    split = ContainerUI::Widgets.split_pane(first, second, 0.64_f32, vertical: true)
+    driver = ContainerUI::TestDriver.new(split, 800, 900)
+    driver.frame.box(first).height.should be_close(576_f32, 0.1)
+    smaller = driver.root.layout(800_f32, 500_f32)
+    smaller.box(first).height.should be_close(320_f32, 0.1)
+    smaller.box(second).height.should be_close(174_f32, 0.1)
+  ensure
+    driver.try &.close
+  end
+
   it "resizes a split through the captured divider" do
     root = ContainerUI::Widgets.panel
     first = ContainerUI::Widgets.panel

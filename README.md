@@ -658,7 +658,9 @@ count source (`virtual_list(-> { rows.size }, 24_f32)`, or
 its container and adds slots when it grows taller, so a tree or log of any
 length keeps only its visible rows as entities.
 `data_table` uses this list and sorts from its column headers.
-`split_pane` provides pointer and keyboard resizing. `DockLayout` groups
+`split_pane` provides pointer and keyboard resizing. Nested splits size
+their percentage shares against the space remaining after outer sidebars
+open, close or resize. `DockLayout` groups
 panels into draggable tabs, keeps content mounted across moves, and exposes
 a layout snapshot for game or tool code to store and restore. Each panel
 can set drag, drop, stacking, and per-axis resize policies.
