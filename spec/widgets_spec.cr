@@ -186,6 +186,29 @@ ensure
   driver.try &.close
 end
 
+it "lets a table wrap rich cells to the width of its parent and sorts the rendered rows" do
+  family = widget_family
+  root = WidgetUI::Widgets.panel
+  title = WidgetUI::RichLabel.new([Garnet::Text::RichSpan.new("Port", Garnet::Text::SpanStyle.new(bold: true))], family, 14)
+  labels = ["Warm waters at Port Solis", "Baloa"].map do |text|
+    WidgetUI::RichLabel.new([Garnet::Text::RichSpan.new(text)], family, 14, align: :end)
+  end
+  column = WidgetUI::TableColumn(WidgetUI::RichLabel).rich(title) { |label| label }
+  root << WidgetUI::Widgets.data_table(labels, [column], family)
+  driver = WidgetUI::TestDriver.new(root, 106, 300)
+  header = driver.frame.find(role: :column_header, label: "Port").first
+  header[WidgetUI::RichCaption].label.should be(title)
+  cell = driver.frame.find(role: :cell).first
+  cell[WidgetUI::RichCaption].label.should be(labels.first)
+  small = driver.frame.box(cell).height
+  small.should be > 26
+  driver.root.layout(300_f32, 300_f32).box(cell).height.should be < small
+  driver.click(role: :column_header, label: "Port")
+  driver.frame.find(role: :cell).first[WidgetUI::RichCaption].label.should be(labels.last)
+ensure
+  driver.try &.close
+end
+
 it "sorts a virtualized table when its header is activated" do
   root = WidgetUI::Widgets.panel
   family = widget_family

@@ -657,7 +657,12 @@ count source (`virtual_list(-> { rows.size }, 24_f32)`, or
 `gui.virtual_list` in a build), it reads the count before every layout, fills
 its container and adds slots when it grows taller, so a tree or log of any
 length keeps only its visible rows as entities.
-`data_table` uses this list and sorts from its column headers.
+`data_table` uses this list and sorts from its column headers. For a small
+table inside an existing scroll view, omit `height:` so the rows grow to
+fit wrapped cells. `TableColumn(T).rich(heading) { |row| row.label }` takes
+a `RichLabel` for the heading and each cell. Sorting uses their plain text
+unless you supply a comparator.
+
 `split_pane` provides pointer and keyboard resizing. Nested splits size
 their percentage shares against the space remaining after outer sidebars
 open, close or resize. `DockLayout` groups
