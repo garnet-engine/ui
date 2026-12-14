@@ -33,6 +33,52 @@ module Garnet::UI
     end
   end
 
+  module Widgets
+    private SIDEBAR_LEFT_OPEN = Vector::Path.build do |path|
+      path.move_to(0, 0); path.line_to(14, 0); path.line_to(14, 12); path.line_to(0, 12); path.close
+      path.move_to(6, 2); path.line_to(6, 10); path.line_to(12, 10); path.line_to(12, 2); path.close
+    end
+    private SIDEBAR_LEFT_CLOSED = Vector::Path.build do |path|
+      path.move_to(0, 0); path.line_to(14, 0); path.line_to(14, 12); path.line_to(0, 12); path.close
+      path.move_to(2, 2); path.line_to(2, 10); path.line_to(4, 10); path.line_to(4, 2); path.close
+      path.move_to(6, 2); path.line_to(6, 10); path.line_to(12, 10); path.line_to(12, 2); path.close
+    end
+    private SIDEBAR_RIGHT_OPEN = Vector::Path.build do |path|
+      path.move_to(0, 0); path.line_to(14, 0); path.line_to(14, 12); path.line_to(0, 12); path.close
+      path.move_to(2, 2); path.line_to(2, 10); path.line_to(8, 10); path.line_to(8, 2); path.close
+    end
+    private SIDEBAR_RIGHT_CLOSED = Vector::Path.build do |path|
+      path.move_to(0, 0); path.line_to(14, 0); path.line_to(14, 12); path.line_to(0, 12); path.close
+      path.move_to(2, 2); path.line_to(2, 10); path.line_to(8, 10); path.line_to(8, 2); path.close
+      path.move_to(10, 2); path.line_to(10, 10); path.line_to(12, 10); path.line_to(12, 2); path.close
+    end
+
+    # A side panel button with the same states and geometry as a DockLayout.
+    # Register its click action through Interactive, like any other button.
+    def self.sidebar_toggle(side : DockSide, title : String, *, collapsed : Bool, test_id : String? = nil) : Entity
+      layout = Layout::Style.new(width: Layout::Length.points(26_f32),
+        height: Layout::Length.points(26_f32), padding: 6_f32, shrink: 0_f32)
+      control = button(style: Style.new(layout: layout, clip: true, rounded_clip: false))
+      control << CursorHint.new(:hand)
+      control << DockToggle.new
+      update_sidebar_toggle(control, side, title, collapsed: collapsed, test_id: test_id)
+      control
+    end
+
+    # Refresh the indicator and accessible action together without replacing
+    # the button, so a key or pointer interaction can keep its target.
+    def self.update_sidebar_toggle(control : Entity, side : DockSide, title : String, *, collapsed : Bool, test_id : String? = nil) : Nil
+      icon = case side
+             when .left?  then collapsed ? SIDEBAR_LEFT_CLOSED : SIDEBAR_LEFT_OPEN
+             when .right? then collapsed ? SIDEBAR_RIGHT_CLOSED : SIDEBAR_RIGHT_OPEN
+             else              raise ArgumentError.new("A sidebar must be on the left or right")
+             end
+      control << Icon.new(icon, :muted)
+      action = collapsed ? "Expand" : "Collapse"
+      control << Semantics.new(:button, "#{action} #{title}", test_id: test_id)
+    end
+  end
+
   # A reusable workspace of tab groups and resizable splits. Panel entities
   # move between groups with their children, components and interaction intact.
   class DockLayout
@@ -109,24 +155,6 @@ module Garnet::UI
     end
     private OPPOSITE = {DockSide::Left => DockSide::Right, DockSide::Right => DockSide::Left,
                         DockSide::Top => DockSide::Bottom, DockSide::Bottom => DockSide::Top}
-    private SIDEBAR_LEFT_OPEN = Vector::Path.build do |path|
-      path.move_to(0, 0); path.line_to(14, 0); path.line_to(14, 12); path.line_to(0, 12); path.close
-      path.move_to(6, 2); path.line_to(6, 10); path.line_to(12, 10); path.line_to(12, 2); path.close
-    end
-    private SIDEBAR_LEFT_CLOSED = Vector::Path.build do |path|
-      path.move_to(0, 0); path.line_to(14, 0); path.line_to(14, 12); path.line_to(0, 12); path.close
-      path.move_to(2, 2); path.line_to(2, 10); path.line_to(4, 10); path.line_to(4, 2); path.close
-      path.move_to(6, 2); path.line_to(6, 10); path.line_to(12, 10); path.line_to(12, 2); path.close
-    end
-    private SIDEBAR_RIGHT_OPEN = Vector::Path.build do |path|
-      path.move_to(0, 0); path.line_to(14, 0); path.line_to(14, 12); path.line_to(0, 12); path.close
-      path.move_to(2, 2); path.line_to(2, 10); path.line_to(8, 10); path.line_to(8, 2); path.close
-    end
-    private SIDEBAR_RIGHT_CLOSED = Vector::Path.build do |path|
-      path.move_to(0, 0); path.line_to(14, 0); path.line_to(14, 12); path.line_to(0, 12); path.close
-      path.move_to(2, 2); path.line_to(2, 10); path.line_to(8, 10); path.line_to(8, 2); path.close
-      path.move_to(10, 2); path.line_to(10, 10); path.line_to(12, 10); path.line_to(12, 2); path.close
-    end
 
     getter entity : Entity
     @layout : Node
@@ -605,11 +633,8 @@ module Garnet::UI
     end
 
     private def sidebar_toggle_button(group : Tabs, side : DockSide, *, restore : Bool) : Entity
-      layout = Layout::Style.new(width: Layout::Length.points(26_f32),
-        height: Layout::Length.points(26_f32), padding: 6_f32, shrink: 0_f32)
-      button = Widgets.button(style: Style.new(layout: layout, clip: true, rounded_clip: false))
-      button << CursorHint.new(:hand)
-      button << DockToggle.new
+      button = Widgets.sidebar_toggle(side, @panels[group.active].title.text, collapsed: restore,
+        test_id: "toggle:#{group.active}")
       state = button[Interactive].state
       state.on(:click) do |event|
         event.defer { collapse(group.active, !group.collapsed?); nil }
@@ -630,16 +655,14 @@ module Garnet::UI
       if control = @sidebar_collapse_buttons[group]?
         button, side = control
         unless button.dead?
-          button << Icon.new(side.left? ? SIDEBAR_LEFT_OPEN : SIDEBAR_RIGHT_OPEN, :muted)
-          button << Semantics.new(:button, "Collapse #{title}", test_id: "toggle:#{active}")
+          Widgets.update_sidebar_toggle(button, side, title, collapsed: false, test_id: "toggle:#{active}")
         end
       end
       if control = @restore_buttons[group]?
         button, side = control
         unless button.dead?
           button << button[Style].with_display(collapsed)
-          button << Icon.new(side.left? ? SIDEBAR_LEFT_CLOSED : SIDEBAR_RIGHT_CLOSED, :muted)
-          button << Semantics.new(:button, "Expand #{title}", test_id: "toggle:#{active}")
+          Widgets.update_sidebar_toggle(button, side, title, collapsed: true, test_id: "toggle:#{active}")
         end
       end
     end

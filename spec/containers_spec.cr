@@ -572,6 +572,12 @@ it "auto-sizes dock sidebars around a priority viewport and round trips priority
   driver.frame.box(hierarchy).width.should eq(166_f32)
   driver.frame.box(inspector).width.should eq(236_f32)
   driver.frame.box(scene).width.should eq(1280_f32 - 166_f32 - 236_f32 - 12_f32)
+  toggle = ContainerUI::Widgets.sidebar_toggle(:right, "Agent", collapsed: false, test_id: "agent")
+  toggle[ContainerUI::DockToggle]?.should_not be_nil
+  toggle[ContainerUI::Semantics].label.should eq("Collapse Agent")
+  actual = driver.frame.find(test_id: "toggle:inspector").first
+  toggle[ContainerUI::Icon].path.should eq(actual[ContainerUI::Icon].path)
+  open_icon = toggle[ContainerUI::Icon].path
 
   # Snapshot preserves priority and nil ratio when sidebars were not manually resized.
   snap = dock.snapshot.as(ContainerUI::DockSplitState)
@@ -585,6 +591,12 @@ it "auto-sizes dock sidebars around a priority viewport and round trips priority
   dock.collapse(:inspector, true).should be_true
   driver.refresh
   driver.frame.box(scene).width.should eq(1280_f32 - 166_f32 - 6_f32)
+  ContainerUI::Widgets.update_sidebar_toggle(toggle, :right, "Agent", collapsed: true, test_id: "agent")
+  toggle[ContainerUI::Semantics].label.should eq("Expand Agent")
+  toggle[ContainerUI::Semantics].test_id.should eq("agent")
+  toggle[ContainerUI::Icon].path.should_not eq(open_icon)
+  actual = driver.frame.find(test_id: "toggle:inspector").first
+  toggle[ContainerUI::Icon].path.should eq(actual[ContainerUI::Icon].path)
   dock.collapse(:inspector, false).should be_true
   driver.refresh
   driver.frame.box(inspector).width.should eq(236_f32)
