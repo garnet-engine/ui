@@ -12,6 +12,22 @@ private def widget_family
 end
 
 describe "UI widget builders" do
+  it "breaks overlong rich text on grapheme boundaries only when requested" do
+    family = widget_family
+    text = "ve\u0301ry_long_identifier"
+    style = Garnet::Text::SpanStyle.new(link: "target")
+    original = WidgetUI::RichLabel.new([Garnet::Text::RichSpan.new(text, style)], family, 15)
+    original.paragraph(80_f32).width.should be > 80
+    wrapped = original.with_word_breaks
+    short = wrapped.paragraph(80_f32)
+    short.width.should be <= 80
+    short.lines.flat_map(&.runs).map(&.span.text).join.should eq(text)
+    short.lines.flat_map(&.runs).map(&.span.text).should contain("e\u0301")
+    short.link_regions.map(&.[0]).uniq!.should eq(["target"])
+    wrapped.paragraph(400_f32).lines.first.runs.size.should eq(1)
+    wrapped.paragraph(80_f32).should be(short)
+  end
+
   it "keeps ordinary multiline Enter and routes Shift+Enter through the field's editing history" do
     root = WidgetUI::Widgets.panel
     field = WidgetUI::TextField.new("one", widget_family, multiline: true)

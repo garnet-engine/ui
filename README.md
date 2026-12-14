@@ -663,6 +663,10 @@ fit wrapped cells. `TableColumn(T).rich(heading) { |row| row.label }` takes
 a `RichLabel` for the heading and each cell. Sorting uses their plain text
 unless you supply a comparator.
 
+For narrow columns, `label.with_word_breaks` or `RichLabel.new(...,
+wrap_long_words: true)` allows grapheme wrapping when word wrapping alone
+would clip text. The default keeps long words intact.
+
 `split_pane` provides pointer and keyboard resizing. Nested splits size
 their percentage shares against the space remaining after outer sidebars
 open, close or resize. `DockLayout` groups
