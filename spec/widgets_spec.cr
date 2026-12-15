@@ -225,6 +225,31 @@ ensure
   driver.try &.close
 end
 
+it "hit-tests the current rich cell after sorting and ignores space outside the link" do
+  family = widget_family
+  root = WidgetUI::Widgets.panel
+  links = [] of String
+  title = WidgetUI::RichLabel.new([Garnet::Text::RichSpan.new("File", Garnet::Text::SpanStyle.new(link: "index"))], family, 14)
+  column = WidgetUI::TableColumn(String).rich(title) do |name|
+    style = Garnet::Text::SpanStyle.new(link: name)
+    WidgetUI::RichLabel.new([Garnet::Text::RichSpan.new(name, style)], family, 14)
+  end
+  root << WidgetUI::Widgets.data_table(["boat", "anchor"], [column], family,
+    on_link: ->(target : String) { links << target; nil })
+  driver = WidgetUI::TestDriver.new(root, 210, 180)
+  heading = driver.frame.accessibility.find!(&.role.column_header?).bounds
+  driver.pointer_click(heading.x + 7, heading.y + 8)
+  cell = driver.frame.find(role: :cell).first
+  box = driver.frame.accessibility.find! { |item| item.entity == cell }.bounds
+  driver.pointer_click(box.x + 7, box.y + 8)
+  driver.click(role: :column_header, label: "File")
+  driver.pointer_click(box.x + 7, box.y + 8)
+  driver.pointer_click(box.x + 155, box.y + 8)
+  links.should eq(["index", "boat", "anchor"])
+ensure
+  driver.try &.close
+end
+
 it "sorts a virtualized table when its header is activated" do
   root = WidgetUI::Widgets.panel
   family = widget_family

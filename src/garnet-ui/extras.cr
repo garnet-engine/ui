@@ -225,7 +225,7 @@ module Garnet::UI
     # Omit height to flow a small table inside another scroll view. In that
     # case row_height is a minimum and each row fits its tallest wrapped cell.
     def self.data_table(rows : Indexable(T), columns : Indexable(TableColumn(T)), family : Text::FontFamily,
-                        *, height : Float32? = nil, row_height = 26_f32) : Entity forall T
+                        *, height : Float32? = nil, row_height = 26_f32, on_link : Proc(String, Nil)? = nil) : Entity forall T
       if columns.empty? || !row_height.finite? || row_height <= 0 || (height && height <= row_height)
         raise ArgumentError.new("A data table requires columns and room for its rows")
       end
@@ -243,13 +243,14 @@ module Garnet::UI
       columns.each_with_index do |column, index|
         header = button(style: cell_style)
         if title = column.header
-          header << RichCaption.new(title)
+          header << RichCaption.new(title, on_link)
         else
           header << Caption.new(Label.new(column.title, family, 15_f32))
         end
         header << TableHeader.new
         header << Semantics.new(:column_header)
         header[Interactive].state.on(:click) do |event|
+          next if header[RichCaption]?.try(&.follow_link(event))
           event.defer do
             ascending = sort_index == index ? !ascending : true
             sort_index = index
@@ -268,9 +269,10 @@ module Garnet::UI
           cell << Semantics.new(:cell)
           cell << TableCell.new
           if render = column.rich_text
+            enable_rich_links(cell, on_link)
             cell << Bind.apply(-> { render.call(ordered[index.call]) },
               -> { (order_revision << 32) | index.call.to_u64 }) do |target, label|
-              target << RichCaption.new(label)
+              target << RichCaption.new(label, on_link)
             end
           else
             cell << Caption.new(Label.new("", family, 14_f32))

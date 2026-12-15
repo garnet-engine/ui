@@ -663,7 +663,9 @@ length keeps only its visible rows as entities.
 table inside an existing scroll view, omit `height:` so the rows grow to
 fit wrapped cells. `TableColumn(T).rich(heading) { |row| row.label }` takes
 a `RichLabel` for the heading and each cell. Sorting uses their plain text
-unless you supply a comparator.
+unless you supply a comparator. Pass `on_link: ->(target : String) { ... }`
+to `data_table` to handle links in rich cells and headers. Clicking a link
+within a header follows the link. Clicking elsewhere on the header sorts.
 
 For narrow columns, `label.with_word_breaks` or `RichLabel.new(...,
 wrap_long_words: true)` allows grapheme wrapping when word wrapping alone
