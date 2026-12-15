@@ -473,7 +473,10 @@ module Garnet::UI
                                )
                                {mw, mh}
                              end
-        effective_layout = node_layout
+        # A vertical scroller has a bounded viewport, but the flex basis of
+        # each child must include all its wrapped lines. Otherwise a nested
+        # panel can overflow its measured box and cover its next sibling.
+        effective_layout = !horizontal_dir && entity[Scroll]? ? node_layout.with_overflow(:scroll) : node_layout
         if node_displayed && depth > 0 && vis_count > 0 && !node_layout.absolute? &&
            entity[SplitPane]?.nil? && entity[DockRegion]?.nil? && entity[DockSlot]?.nil?
           if !parent_vertical && node_layout.min_width.nil? &&

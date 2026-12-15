@@ -269,8 +269,10 @@ transient-target allocation costs. The native linker may emit a duplicate
 
 `Widgets.scroll_view(layout: ...)` creates a panel with a `Scroll` component.
 The panel clips its children and translates their layout placement by the
-current scroll offset. Give overflowing children `shrink: 0_f32` when their
-intended height should exceed the viewport. The extent comes from immediate
+current scroll offset. In a column, children measure at the available width
+with room for all their wrapped lines, including text in nested panels.
+Give overflowing children `shrink: 0_f32` when their intended height should
+exceed the viewport. The extent comes from immediate
 child layout boxes. `Frame#box` still reports layout coordinates, while
 `Frame#scroll_limit` reports the maximum offset for that frame.
 
