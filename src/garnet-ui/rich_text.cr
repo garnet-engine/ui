@@ -186,6 +186,19 @@ module Garnet::UI
 
     def initialize(@label : RichLabel, @on_link : Proc(String, Nil)? = nil)
     end
+
+    # Hit-test the caption currently displayed, including after rebinding
+    # a sorted or virtual row. Router coordinates already account for scroll.
+    def follow_link(event : Event) : Bool
+      action = @on_link || return false
+      position = event.local_position || return false
+      style = event.target[Style]? || return false
+      inset = style.layout.padding + style.layout.border
+      width = {event.target_width - 2_f32 * inset, 1_f32}.max
+      target = @label.link_at(position[0] - inset, position[1] - inset, width) || return false
+      event.defer { action.call(target) }
+      true
+    end
   end
 
   module Widgets
@@ -200,29 +213,15 @@ module Garnet::UI
       entity = panel(style)
       entity << RichCaption.new(label, on_link)
       entity << Semantics.new(:text)
-      interactive = Interactive.new
-      interactive.state.on(EventKind::Click) do |event|
-        if (box = entity[Box]?.try(&.rect)) && (st = entity[Style]?)
-          origin_x, origin_y = 0_f32, 0_f32
-          cursor = entity.as(Entity?)
-          while node = cursor
-            if placement = node[Scene::Components::Placement]?
-              origin_x += placement.x
-              origin_y += placement.y
-            end
-            cursor = node.parent
-          end
-          inset = st.layout.padding + st.layout.border
-          local_x = event.x - origin_x - inset
-          local_y = event.y - origin_y - inset
-          content_w = {box.width - 2_f32 * inset, 1_f32}.max
-          if target = label.link_at(local_x, local_y, content_w)
-            on_link.call(target)
-          end
-        end
-      end
-      entity << interactive
+      enable_rich_links(entity, on_link)
       entity
+    end
+
+    private def self.enable_rich_links(entity : Entity, on_link : Proc(String, Nil)?) : Nil
+      return unless on_link
+      interactive = Interactive.new
+      interactive.state.on(:click) { |event| entity[RichCaption].follow_link(event) }
+      entity << interactive
     end
   end
 end
