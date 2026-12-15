@@ -252,6 +252,34 @@ it "scrolls clipped children and hit tests against the frame actually presented"
   root.close
 end
 
+it "keeps nested wrapped messages above the next item when scrolling and resizing" do
+  font = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))
+  family = Garnet::Text::FontFamily.new([font.as(Garnet::Text::Font)])
+  scroll = U::Widgets.scroll_view(L::Style.new(gap: 8))
+  card = U::Widgets.panel(U::Style.new(layout: L::Style.new(padding: 5, shrink: 0)))
+  row = U::Widgets.panel(U::Style.new(layout: L::Style.new(direction: :row, align: :center, shrink: 0)))
+  label = U::Label.new("Wrapped text " * 65, family, 13)
+  text = U::Widgets.label(label, U::Style.new(layout: L::Style.new(grow: 1, basis: 0, min_width: 0)))
+  reply = U::Widgets.button(style: U::Style.new(layout: L::Style.new(height: 24, shrink: 0)))
+  row << text
+  card << row
+  scroll << card
+  scroll << reply
+  root = U::Root.new(scroll)
+  [180_f32, 310_f32, 180_f32].each do |width|
+    scroll[U::Scroll].position.offset = 10000_f32
+    frame = root.layout(width, 100_f32)
+    height = label.paragraph(width - 10).height
+    frame.box(text).height.should be_close(height, 0.1)
+    frame.box(card).height.should be_close(height + 10, 0.1)
+    frame.box(reply).y.should be_close(height + 18, 0.1)
+    frame.scroll_limit(scroll).should be_close(height + 42 - 100, 0.1)
+    frame.find(role: :button).should eq([reply])
+  end
+ensure
+  root.try &.close
+end
+
 it "passes unused wheel distance to its enclosing scroll view and clamps on resize" do
   outer = U::Widgets.scroll_view
   inner = U::Widgets.scroll_view(layout: L::Style.new(height: L::Length.points(40), shrink: 0_f32))
