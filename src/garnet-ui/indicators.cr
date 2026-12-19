@@ -15,7 +15,7 @@ module Garnet::UI
       amount = fraction(entity) * width
       if amount > 0
         path = Vector::Path.build { |pen| pen.round_rect(0_f32, 0_f32, amount, height, height / 2) }
-        canvas.fill(path, theme.color(:primary))
+        canvas.fill(path, theme.resolve(entity[Foreground]?.try(&.color) || :primary))
       end
     end
   end

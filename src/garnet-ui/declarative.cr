@@ -470,8 +470,9 @@ module Garnet::UI
         children.each { |child| entity << child } unless spec.type == "tabs"
         nodes[spec.id] = entity
         entity << Navigation.new(ScreenStack.new(spec, children, nodes)) if spec.type == "stack"
-        decorate(entity, spec, ctx, scope)
+        # State paint must observe this frame's selection and enabled values.
         ctx.model.wire(entity, spec, ctx)
+        decorate(entity, spec, ctx, scope)
         pending << {entity, spec} if spec.type == "select" || spec.attributes.has_key?("tooltip")
         entity
       end
@@ -537,6 +538,7 @@ module Garnet::UI
         entity = Widgets.panel(spec.style.to_ui_style(ctx.theme))
         entity << Amount.new((spec.value || 0_f32).clamp(0_f32, 1_f32))
         entity << ProgressIndicator.new
+        entity << Foreground.new(spec.style.resolved_foreground(ctx.theme)) if spec.style.foreground
         entity << Semantics.new(:progress_bar)
         entity
       end
