@@ -758,3 +758,66 @@ padding: 8)` take any number; a number for a length means points.
 - **Rich text:** `UI::RichLabel`, `UI::RichCaption`, and `UI::Widgets.rich_text` lay out attributed multi-span markup (`<b>`, `<i>`, `<u>`, `<s>`, `<color=#hex>`, `<size=N>`, `<link=target>`, `<icon=name/>`) with clickable link callbacks.
 - **Declarative `.theme.json` & `.ui.json`:** `UI::ThemeAsset` (`garnet-theme-v1`) defines design tokens (`colors`, `spacing`, `radii`, `typography`), and `UI::Declarative::Document` (`garnet-ui-v1`) instantiates retained widget trees with value bindings (`MountContext#values`, a `Target(String)` per `"bind"` key), localization keys, theme tokens, and action handlers (registered with `Content::Importer` as `"theme"` and `"ui"`).
 - **World-space UI:** `UI::WorldUI3D` renders a `UI` tree onto a 3D quad (`to_draw3d`) and raycasts 3D world rays into UI layout coordinates (`raycast`, `pointer_move`, `pointer_click`).
+
+### Authoring retained screens
+
+Use `UI::Declarative::Catalog::ENTRIES` for the palette and inspector. Each
+entry declares a group, editable fields and whether the widget takes children.
+Register a project control in the shared game/editor startup code with
+`Catalog.register("dial", ["ticks"]) { |spec, ctx| ... }`. The block builds
+an entity from `spec.attributes` and `ctx`. The document attaches the name,
+children and accessibility metadata. Use `x-` for private style extensions.
+Unrecognized style keys fail validation.
+
+The v1 document supports checkbox, switch, slider, text_field, radio_group,
+select, tabs, image, list and stack alongside the original layout and text
+controls. The [designer specs](spec/designer_spec.cr) exercise each control.
+
+```json
+{
+  "schema": "garnet-ui-v1",
+  "styles": {"line": {"height": 32, "padding": 4}},
+  "root": {
+    "id": "audio", "type": "column",
+    "children": [
+      {"id": "music", "type": "switch", "class": "line", "text": "Music",
+       "bind": "music", "initial_focus": true, "focus": {"down": "gain"}},
+      {"id": "gain", "type": "slider", "class": "line", "bind": "volume",
+       "bind_enabled": "music", "accessible_name": "Volume"},
+      {"id": "meter", "type": "progress", "bind": "volume", "style": {"height": 8}}
+    ]
+  }
+}
+```
+
+- Supply `Target(String)` entries in `MountContext#values` and typed targets
+  in `context.model`. Use `flags` for booleans, `numbers` for Float32,
+  `choices` for nullable Int32 indices and `lists` for string arrays.
+  Writable targets receive control edits. Captions accept numbers through
+  the `{}` placeholder in `format`. A progress bar divides by its positive
+  `divisor` before clamping. A list recycles string rows of `row_height`
+  and sends the action suffixed with a colon and the current zero-based index.
+  Use `Model.new(strict: true)` and populate `commands` to reject unresolved
+  bindings and commands on mount. Unbound v1 sample text remains supported.
+- A `stack` shows the direct child named by `start` or the first page. Use a
+  button's `navigate` for a page ID or `back`. Set `modal` on a confirmation
+  page to keep the previous page visible and trap input. Escape goes back.
+  Navigation restores the opening control. Nested modal pushes are rejected.
+- Put reusable definitions in `components`, keyed by name. Each has a `root`
+  and optional `variants` mapping variant names to per-node changes. An
+  `instance` references a `component` and may choose a `variant`, supply sparse
+  `overrides` keyed by local ID and replace container children through `slots`.
+  Child IDs use the instance prefix and a slash. Test IDs use a dot.
+  Cycles, duplicate IDs and oversized expansions are rejected.
+- `class` selects a document style. Inline style overrides the class.
+  `Document.from_json(source, size_class: "phone")` applies each node's
+  `sizes.phone` style last. Recreate the document when the size class changes.
+  Layout includes wrap, absolute x/y, min/max dimensions, basis and per-edge
+  padding and margins. Each border edge accepts a width and color object.
+- Set `states` to paint overrides keyed by hover, pressed, focus, selected
+  or disabled. A positive `transition_ms` interpolates box paint on the
+  retained clock. Pass `reduced_motion: true` for immediate changes.
+- Images resolve `source` through `context.textures`. Set `slice` to the inset
+  in source pixels for a nine-patch. The content importer reports image and
+  theme dependencies. Use `role`, `accessible_name`, `tooltip` and `test_id`
+  to expose controls to players and automation.

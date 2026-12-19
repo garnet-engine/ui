@@ -1,3 +1,8 @@
+require "./widget_flow"
+require "./widget_templates"
+require "./widget_catalog"
+require "./widget_mount"
+
 module Garnet::UI
   # Versioned `.theme.json` (`garnet-theme-v1`) design-token document.
   class ThemeAsset
@@ -121,7 +126,7 @@ module Garnet::UI
     SCHEMA  = "garnet-ui-v1"
     VERSION = 1
 
-    VALID_TYPES = {"panel", "row", "column", "label", "rich_text", "button", "progress", "scroll_view", "spacer"}
+    VALID_TYPES = Catalog::ENTRIES.keys
 
     # Runtime environment passed when instantiating a `Document` into entities.
     class MountContext
@@ -133,13 +138,18 @@ module Garnet::UI
       getter messages : Garnet::Localization::Messages?
       getter locale : String
       getter on_action : Proc(String, Nil)?
+      getter textures : Hash(String, Graphics::TextureRegion)
+      getter model : Model
+      getter? reduced_motion : Bool
 
       def initialize(fonts : Text::RichFontSet | Text::FontFamily,
                      @theme : Theme = Theme.dark,
                      @values : Hash(String, Target(String)) = {} of String => Target(String),
                      @messages : Garnet::Localization::Messages? = nil,
                      @locale : String = "en",
-                     @on_action : Proc(String, Nil)? = nil)
+                     @on_action : Proc(String, Nil)? = nil,
+                     @model = Model.new, @textures = {} of String => Graphics::TextureRegion,
+                     @reduced_motion = false)
         @fonts = fonts.is_a?(Text::RichFontSet) ? fonts : Text::RichFontSet.new(fonts)
       end
 
@@ -176,6 +186,7 @@ module Garnet::UI
       getter foreground : String?
       getter border_color : String?
       getter? clip : Bool
+      getter extra : Hash(String, JSON::Any)
       getter? visible : Bool
       getter? enabled : Bool
 
@@ -185,11 +196,13 @@ module Garnet::UI
                      @padding = nil, @padding_token = nil, @margin = nil, @border = nil,
                      @radius = nil, @radius_token = nil, @font_size = nil, @font_size_token = nil,
                      @background = nil, @foreground = nil, @border_color = nil,
-                     @clip = false, @visible = true, @enabled = true)
+                     @clip = false, @visible = true, @enabled = true, @extra = {} of String => JSON::Any)
       end
 
       def self.from_any(any : JSON::Any?) : self
-        return new unless h = any.try(&.as_h?)
+        return new unless any
+        h = any.as_h
+        Catalog.check_style(h)
         w, wp = parse_dim(h["width"]?)
         ht, hp = parse_dim(h["height"]?)
         gap_n, gap_t = parse_num_or_token(h["gap"]?)
@@ -210,7 +223,7 @@ module Garnet::UI
           border_color: h["border_color"]?.try(&.as_s?),
           clip: h["clip"]?.try(&.as_bool?) || false,
           visible: h["visible"]?.try(&.as_bool?) != false,
-          enabled: h["enabled"]?.try(&.as_bool?) != false
+          enabled: h["enabled"]?.try(&.as_bool?) != false, extra: h
         )
       end
 
@@ -219,6 +232,14 @@ module Garnet::UI
           width: resolve_dim(@width, @width_percent),
           height: resolve_dim(@height, @height_percent),
           direction: parse_direction(@direction, default_direction),
+          min_width: dimension("min_width"), max_width: dimension("max_width"),
+          min_height: dimension("min_height"), max_height: dimension("max_height"), basis: dimension("basis"),
+          absolute: @extra["absolute"]?.try(&.as_bool) || false, wrap: @extra["wrap"]?.try(&.as_bool) || false,
+          x: scalar("x") || 0, y: scalar("y") || 0,
+          padding_left: scalar("padding_left"), padding_right: scalar("padding_right"),
+          padding_top: scalar("padding_top"), padding_bottom: scalar("padding_bottom"),
+          margin_left: scalar("margin_left"), margin_right: scalar("margin_right"),
+          margin_top: scalar("margin_top"), margin_bottom: scalar("margin_bottom"),
           align: parse_align(@align),
           justify: parse_justify(@justify),
           grow: @grow || 0_f32,
@@ -230,6 +251,14 @@ module Garnet::UI
         )
         bg = @background.try { |spec| resolve_color(spec, theme) }
         UI::Style.new(layout: layout, background: bg, clip: @clip, visible: @visible, enabled: @enabled)
+      end
+
+      private def dimension(key)
+        resolve_dim(*StyleSpec.parse_dim(@extra[key]?))
+      end
+
+      private def scalar(key)
+        @extra[key]?.try { |value| value.raw.as(Int64 | Float64).to_f32 }
       end
 
       private def resolve_dim(points : Float32?, pct : Float32?) : Layout::Length?
@@ -261,11 +290,23 @@ module Garnet::UI
       def to_box_style(theme : Theme) : BoxStyle?
         rad = @radius || @radius_token.try { |tok| resolve_radius(tok, theme) } || 0_f32
         border_w = @border || 0_f32
-        return if rad == 0_f32 && border_w == 0_f32 && @border_color.nil?
+        return if rad == 0_f32 && border_w == 0_f32 && @border_color.nil? && !decorated?
         bg = @background.try { |spec| resolve_color(spec, theme) }
         bc = @border_color.try { |spec| resolve_color(spec, theme) } || theme.color?(:border)
         bdr = (border_w > 0 && bc) ? Border.new(border_w, bc) : nil
-        BoxStyle.new(fill: bg, radius: rad, border: bdr)
+        BoxStyle.new(fill: bg, radius: rad, opacity: scalar("opacity") || 1_f32,
+          left: edge("left", bdr, theme), right: edge("right", bdr, theme),
+          top: edge("top", bdr, theme), bottom: edge("bottom", bdr, theme))
+      end
+
+      private def decorated?
+        @extra.has_key?("opacity") || @extra.each_key.any?(&.starts_with?("border_"))
+      end
+
+      private def edge(side, fallback, theme)
+        return fallback unless value = @extra["border_#{side}"]?
+        width = value["width"].raw.as(Int64 | Float64).to_f32
+        Border.new(width, resolve_color(value["color"].as_s, theme))
       end
 
       private def resolve_color(spec : String, theme : Theme) : Garnet::Color
@@ -323,7 +364,7 @@ module Garnet::UI
         any.try { |v| (v.as_f? || v.as_i?.try(&.to_f64)).try(&.to_f32) }
       end
 
-      private def self.parse_dim(any : JSON::Any?) : Tuple(Float32?, Float32?)
+      protected def self.parse_dim(any : JSON::Any?) : Tuple(Float32?, Float32?)
         return {nil, nil} unless any
         if str = any.as_s?
           if str.ends_with?('%')
@@ -356,13 +397,14 @@ module Garnet::UI
       getter value : Float32?
       getter style : StyleSpec
       getter children : Array(NodeSpec)
+      getter attributes : Hash(String, JSON::Any)
 
       def initialize(@id : String, @type : String, @test_id : String? = nil,
                      @text : String? = nil, @markup : String? = nil, @locale_key : String? = nil,
                      @bind : String? = nil, @action : String? = nil, @value : Float32? = nil,
                      @style : StyleSpec = StyleSpec.new,
-                     @children : Array(NodeSpec) = [] of NodeSpec)
-        raise ArgumentError.new("Unknown UI node type '#{@type}'") unless VALID_TYPES.includes?(@type)
+                     @children : Array(NodeSpec) = [] of NodeSpec, @attributes = {} of String => JSON::Any)
+        validate_fields
       end
 
       def self.from_any(any : JSON::Any) : self
@@ -382,7 +424,7 @@ module Garnet::UI
           action: h["action"]?.try(&.as_s?),
           value: val,
           style: StyleSpec.from_any(h["style"]?),
-          children: children
+          children: children, attributes: h
         )
       end
     end
@@ -395,58 +437,58 @@ module Garnet::UI
       def initialize(@root : NodeSpec, @theme_path : String? = nil)
       end
 
-      def self.from_json(json : String) : self
-        from_any(JSON.parse(json))
+      def self.from_json(json : String, *, size_class : String? = nil) : self
+        from_any(JSON.parse(json), size_class: size_class)
       end
 
-      def self.from_any(any : JSON::Any) : self
+      def self.from_any(any : JSON::Any, *, size_class : String? = nil) : self
         h = any.as_h? || raise ArgumentError.new("UI document must be a JSON object")
         schema = h["schema"]?.try(&.as_s?)
         raise ArgumentError.new("Expected schema #{SCHEMA}") unless schema == SCHEMA
         root_any = h["root"]? || raise ArgumentError.new("UI document missing 'root'")
-        new(NodeSpec.from_any(root_any), h["theme"]?.try(&.as_s?))
+        new(NodeSpec.from_any(Templates.new(any, size_class).resolve(root_any)), h["theme"]?.try(&.as_s?))
       end
 
       # Instantiates the declarative tree into live `Garnet::Entity` widgets
       # wired with value bindings, localization, theme tokens, and action handlers.
       def instantiate(context : MountContext) : Tuple(Entity, Scope)
         scope = Scope.new
-        root_entity = build_node(@root, context, scope)
+        pending = [] of Tuple(Entity, NodeSpec)
+        root_entity = build_node(@root, context, scope, pending, {} of String => Entity)
+        pending.each { |node, spec| overlays(root_entity, node, spec, context) }
         root_entity << Retained.new(scope)
         {root_entity, scope}
+      rescue ex
+        scope.try(&.close)
+        raise ex
       end
 
-      private def build_node(spec : NodeSpec, ctx : MountContext, scope : Scope) : Entity
-        entity = create_widget(spec, ctx, scope)
+      private def build_node(spec : NodeSpec, ctx : MountContext, scope : Scope, pending : Array(Tuple(Entity, NodeSpec)), nodes : Hash(String, Entity)) : Entity
+        children = spec.children.map { |child| build_node(child, ctx, scope, pending, nodes) }
+        entity = create_widget(spec, ctx, children)
         entity << Garnet::Name.new(spec.id)
-        if box = spec.style.to_box_style(ctx.theme)
-          entity << box
-        end
-        if tid = spec.test_id
-          existing = entity[Semantics]?
-          role = existing.try(&.role) || Role::Text
-          entity << Semantics.new(role, existing.try(&.label), test_id: tid)
-        end
-        spec.children.each { |child| entity << build_node(child, ctx, scope) }
+        children.each { |child| entity << child } unless spec.type == "tabs"
+        nodes[spec.id] = entity
+        entity << Navigation.new(ScreenStack.new(spec, children, nodes)) if spec.type == "stack"
+        decorate(entity, spec, ctx, scope)
+        ctx.model.wire(entity, spec, ctx)
+        pending << {entity, spec} if spec.type == "select" || spec.attributes.has_key?("tooltip")
         entity
       end
 
-      private def create_widget(spec : NodeSpec, ctx : MountContext, scope : Scope) : Entity
+      private def create_widget(spec : NodeSpec, ctx : MountContext, children : Array(Entity)) : Entity
         case spec.type
-        when "row"         then Widgets.panel(spec.style.to_ui_style(ctx.theme, Layout::Direction::Row))
-        when "column"      then Widgets.panel(spec.style.to_ui_style(ctx.theme, Layout::Direction::Column))
-        when "panel"       then Widgets.panel(spec.style.to_ui_style(ctx.theme))
-        when "spacer"      then Widgets.panel(spec.style.to_ui_style(ctx.theme))
-        when "scroll_view" then Widgets.scroll_view(spec.style.to_ui_style(ctx.theme).layout)
-        when "label"       then build_label(spec, ctx, scope)
-        when "rich_text"   then build_rich_text(spec, ctx, scope)
-        when "button"      then build_button(spec, ctx, scope)
-        when "progress"    then build_progress(spec, ctx)
-        else                    Widgets.panel(spec.style.to_ui_style(ctx.theme))
+        when "row"                                then Widgets.panel(spec.style.to_ui_style(ctx.theme, Layout::Direction::Row))
+        when "column", "panel", "spacer", "stack" then Widgets.panel(spec.style.to_ui_style(ctx.theme))
+        when "label"                              then build_label(spec, ctx)
+        when "rich_text"                          then build_rich_text(spec, ctx)
+        when "button"                             then build_button(spec, ctx)
+        when "progress"                           then build_progress(spec, ctx)
+        else                                           build_control(spec, ctx, children)
         end
       end
 
-      private def build_label(spec : NodeSpec, ctx : MountContext, scope : Scope) : Entity
+      private def build_label(spec : NodeSpec, ctx : MountContext) : Entity
         style = spec.style.to_ui_style(ctx.theme)
         size = spec.style.resolved_font_size(ctx.theme)
         color = spec.style.resolved_foreground(ctx.theme)
@@ -458,7 +500,7 @@ module Garnet::UI
         Widgets.label(Label.new(ctx.resolve_text(spec), ctx.fonts.regular, size, color), style)
       end
 
-      private def build_rich_text(spec : NodeSpec, ctx : MountContext, scope : Scope) : Entity
+      private def build_rich_text(spec : NodeSpec, ctx : MountContext) : Entity
         style = spec.style.to_ui_style(ctx.theme)
         size = spec.style.resolved_font_size(ctx.theme)
         color = spec.style.resolved_foreground(ctx.theme)
@@ -475,7 +517,7 @@ module Garnet::UI
         entity
       end
 
-      private def build_button(spec : NodeSpec, ctx : MountContext, scope : Scope) : Entity
+      private def build_button(spec : NodeSpec, ctx : MountContext) : Entity
         style = spec.style.to_ui_style(ctx.theme)
         size = spec.style.resolved_font_size(ctx.theme)
         color = spec.style.resolved_foreground(ctx.theme)
@@ -537,7 +579,16 @@ module Garnet::UI
 
     def dependencies(source : Garnet::Content::Source, settings : JSON::Any) : Array(String)
       doc = Declarative::Document.from_json(source.open(&.gets_to_end))
-      doc.theme_path ? [doc.theme_path.as(String)] : [] of String
+      references = [] of String
+      doc.theme_path.try { |theme| references << theme }
+      pending = [doc.root]
+      while node = pending.pop?
+        if node.type == "image"
+          node.attributes["source"]?.try { |ref| references << ref.as_s }
+        end
+        pending.concat(node.children)
+      end
+      references.uniq
     end
   end
 

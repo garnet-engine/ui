@@ -1,0 +1,90 @@
+module Garnet::UI::Declarative
+  # Runtime targets can wrap ECS fields, read-only computations or editable
+  # preview data. The same key may feed several properties on different widgets.
+  class Model
+    getter numbers = {} of String => Target(Float32)
+    getter flags = {} of String => Target(Bool)
+    getter choices = {} of String => Target(Int32?)
+    getter lists = {} of String => Target(Array(String))
+    getter commands = Set(String).new
+
+    def initialize(@strict = false)
+    end
+
+    def wire(node : Entity, spec : NodeSpec, ctx : MountContext) : Nil
+      if @strict && (action = spec.action) && !commands.includes?(action)
+        raise ArgumentError.new("Unknown command '#{action}' on #{spec.id}")
+      end
+      condition(spec, "bind_visible") { |target| UI.bind(node, Bind.compute(Shown) { target.read }) }
+      condition(spec, "bind_enabled") do |target|
+        UI.bind(node, Bind.apply(-> { target.read }) { |entity, value| entity << entity[Style].with_enabled(value) })
+      end
+      return unless key = spec.bind
+      link(node, spec, key, ctx)
+    end
+
+    private def condition(spec, property, &)
+      if key = spec.attributes[property]?.try(&.as_s)
+        if target = flags[key]?
+          yield target
+        elsif @strict
+          raise ArgumentError.new("Missing boolean '#{key}' for #{spec.id}.#{property}")
+        end
+      end
+    end
+
+    private def link(node, spec, key, ctx)
+      if spec.type == "list"
+        return if lists.has_key?(key)
+      elsif spec.type.in?("label", "button", "rich_text")
+        return if ctx.values.has_key?(key)
+        if (value = numbers[key]?) && spec.type != "rich_text"
+          pattern = spec.attributes["format"]?.try(&.as_s) || "{}"
+          return UI.bind(node, Bind.text { pattern.gsub("{}", value.read.to_s) })
+        end
+      elsif binding = control(spec, key, ctx)
+        return UI.bind(node, binding)
+      end
+      raise ArgumentError.new("Missing or incompatible binding '#{key}' on #{spec.id}") if @strict
+    end
+
+    private def control(spec, key, ctx)
+      case spec.type
+      when "slider" then numbers[key]?.try { |target| Bind.value(Amount, target) }
+      when "progress"
+        if number = numbers[key]?
+          divisor = spec.number("divisor", 1_f32)
+          raise ArgumentError.new("Invalid progress divisor") unless divisor > 0
+          Bind.value(Amount, ComputedTarget(Float32).new { (number.read / divisor).clamp(0_f32, 1_f32) })
+        end
+      when "checkbox", "switch"            then flags[key]?.try { |target| Bind.value(Checked, target) }
+      when "radio_group", "tabs", "select" then choices[key]?.try { |target| Bind.value(Choice, target) }
+      when "text_field"                    then ctx.values[key]?.try { |target| Bind.new(TextSync.new(target)) }
+      end
+    end
+  end
+
+  private class TextSync < Binding
+    @last : String?
+
+    def initialize(@source : Target(String))
+    end
+
+    def sync(entity : Entity) : Bool
+      buffer = entity[Editable].field.buffer
+      return false if buffer.composition
+      if @last && buffer.text != @last && @source.writable?
+        @source.write(buffer.text)
+      end
+      value = @source.read
+      changed = value != buffer.text
+      buffer.replace_all(value) if changed
+      @last = value
+      changed
+    end
+
+    def fingerprint : UInt64?
+      @last.try(&.hash)
+    end
+  end
+end

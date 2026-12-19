@@ -1,0 +1,221 @@
+require "spec"
+require "../src/garnet-ui"
+require "../src/garnet-ui/testing"
+require "garnet-text-harfbuzz"
+require "harfbuzz/testing"
+
+private alias Designer = Garnet::UI::Declarative
+private alias DUI = Garnet::UI
+
+private def design_context
+  face = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))
+  Designer::MountContext.new(Garnet::Text::FontFamily.new([face.as(Garnet::Text::Font)]))
+end
+
+private def design_doc(root)
+  Designer::Document.from_json({schema: Designer::SCHEMA, root: root}.to_json)
+end
+
+describe Designer::Document do
+  it "honors scroll visibility, enabled state and clipping" do
+    doc = design_doc({type: "column", id: "hud", children: [
+      {type: "scroll_view", id: "hidden", style: {visible: false, height: 24}, children: [{type: "button", id: "play", test_id: "play", text: "Play"}]},
+      {type: "scroll_view", id: "off", style: {enabled: false, height: 24}},
+    ]})
+    node, _ = doc.instantiate(design_context)
+    driver = DUI::TestDriver.new(node, 320_f32, 180_f32)
+    driver.frame.elements.map(&.[1]).should eq(["hud", "off"])
+    node.children.last[DUI::Style].enabled?.should be_false
+    node.children.last[DUI::Style].clip?.should be_true
+  ensure
+    driver.try(&.root.close)
+  end
+
+  it "rejects misspelled style properties without losing extension data" do
+    expect_raises(ArgumentError, /widht/) { design_doc({type: "row", id: "bar", style: {widht: 88}}) }
+    design_doc({type: "row", id: "bar", style: {"x-custom" => 88}})
+  end
+end
+
+describe "Authored controls" do
+  it "edits typed game values and drives multiple dependents" do
+    context = design_context
+    music = true
+    level = 0.8_f32
+    name = "Koa"
+    context.model.flags["music"] = DUI::ProcTarget(Bool).new(revision: -> { nil.as(UInt64?) }, read: -> { music }, write: ->(v : Bool) { music = v; nil })
+    context.model.numbers["volume"] = DUI::ComputedTarget(Float32).new { level }
+    context.values["name"] = DUI::ProcTarget(String).new(revision: -> { nil.as(UInt64?) }, read: -> { name }, write: ->(v : String) { name = v; nil })
+    doc = design_doc({type: "column", id: "sound", children: [
+      {type: "checkbox", id: "enable", text: "Music", bind: "music", test_id: "toggle", style: {height: 32}},
+      {type: "progress", id: "meter", bind: "volume", style: {height: 20}},
+      {type: "label", id: "level", text: "Volume", bind: "volume", format: "Gain {}", style: {height: 24}},
+      {type: "slider", id: "gain", bind: "volume", bind_enabled: "music", style: {height: 28}},
+      {type: "text_field", id: "name", bind: "name", style: {height: 28}},
+    ]})
+    node, _ = doc.instantiate(context)
+    driver = DUI::TestDriver.new(node, 300_f32, 240_f32)
+    node.children[1][DUI::Amount].value.should eq(0.8_f32)
+    driver.click(test_id: "toggle")
+    music.should be_false
+    node.children[3][DUI::Style].enabled?.should be_false
+    level = 0.4_f32
+    field = node.children[4][DUI::Editable].field
+    field.buffer.text.should eq("Koa")
+    field.buffer.replace_all("Nerea")
+    driver.refresh
+    name.should eq("Nerea")
+    node.children[1][DUI::Amount].value.should eq(0.4_f32)
+    node.children[2][DUI::Caption].label.text.should eq("Gain 0.4")
+  ensure
+    driver.try(&.root.close)
+  end
+
+  it "keeps one thousand inventory items in recycled slots and routes their current index" do
+    rows = Array.new(1000) { |i| "Item #{i}" }
+    selected = ""
+    ctx = DUI::Declarative::MountContext.new(design_context.fonts, on_action: ->(id : String) { selected = id; nil })
+    ctx.model.lists["bag"] = DUI::ComputedTarget(Array(String)).new { rows }
+    node, _ = design_doc({id: "items", type: "list", row_height: 24, bind: "bag", action: "equip", style: {height: 120}}).instantiate(ctx)
+    driver = DUI::TestDriver.new(node, 320_f32, 120_f32)
+    node.children.first.children.size.should be < 32
+    driver.router.wheel(15_f32, 15_f32, 240_f32)
+    driver.refresh
+    driver.click(label: "Item 10")
+    selected.should eq("equip:10")
+    rows.reverse!
+    driver.refresh
+    driver.click(label: "Item 989")
+    selected.should eq("equip:10")
+  ensure
+    driver.try(&.root.close)
+  end
+
+  it "resolves explicit focus paths and restores geometric navigation when a target disappears" do
+    doc = design_doc({id: "hud", type: "row", children: [
+      {id: "a", type: "button", text: "A", accessible_name: "Attack", initial_focus: true, focus: {right: "c"}},
+      {id: "b", type: "button", text: "B"},
+      {id: "c", type: "button", text: "C"},
+    ]})
+    node, _ = doc.instantiate(design_context)
+    driver = DUI::TestDriver.new(node, 360_f32, 90_f32)
+    driver.frame.find(label: "Attack").size.should eq(1)
+    driver.router.focused_id.should eq("a")
+    driver.key(:right)
+    driver.router.focused_id.should eq("c")
+    driver.router.focus_by_id("a").should be_true
+    node.children.last << DUI::Shown.new(false)
+    driver.refresh
+    driver.key(:right)
+    driver.router.focused_id.should eq("b")
+  ensure
+    driver.try(&.root.close)
+  end
+
+  it "validates command and target contracts" do
+    context = Designer::MountContext.new(design_context.fonts, model: Designer::Model.new(strict: true))
+    expect_raises(ArgumentError, /missing/) { design_doc({id: "meter", type: "progress", bind: "missing"}).instantiate(context) }
+    expect_raises(ArgumentError, /attack/) { design_doc({id: "attack", type: "button", action: "attack"}).instantiate(context) }
+    expect_raises(ArgumentError, /page/) { design_doc({id: "panes", type: "tabs", options: ["First"]}) }
+  end
+end
+
+describe Designer::Templates do
+  it "scopes instances, merges variants and overrides, replaces slots and applies size classes" do
+    source = JSON.parse(<<-JSON)
+      {
+      "schema":"garnet-ui-v1",
+      "styles":{"card":{"padding":8,"width":240}},
+      "components":{"party":{"root":{"type":"column","id":"base","class":"card","children":[
+        {"id":"lead","type":"button","text":"Leader","test_id":"leader","focus":{"down":"next"}},
+        {"id":"next","type":"button","text":"Next"},{"id":"slot","type":"panel"}]},
+        "variants":{"compact":{"base":{"style":{"padding":4}}}}}},
+      "root":{"id":"screen","type":"row","children":[
+        {"id":"koa","type":"instance","component":"party","variant":"compact","sizes":{"phone":{"width":"100%"}},
+          "overrides":{"lead":{"text":"Koa"}},"slots":{"slot":[{"id":"job","type":"label","text":"Weaver"}]}},
+        {"id":"nerea","type":"instance","component":"party"}]}}
+      JSON
+    before = source.to_json
+    doc = Designer::Document.from_any(source, size_class: "phone")
+    first, second = doc.root.children
+    first.children.first.text.should eq("Koa")
+    first.children.first.test_id.should eq("koa.leader")
+    first.children.first.attributes["focus"]["down"].as_s.should eq("koa/next")
+    first.children.last.children.first.id.should eq("koa/job")
+    first.style.padding.should eq(4)
+    first.style.width_percent.should eq(100)
+    second.children.first.text.should eq("Leader")
+    second.style.width.should eq(240)
+    source.to_json.should eq(before)
+    source["components"]["party"].as_h["root"] = source["root"]["children"][1]
+    expect_raises(ArgumentError, /Recursive/) { Designer::Document.from_any(source) }
+  end
+end
+
+describe Designer::Catalog do
+  it "mounts a project control with declared fields" do
+    Designer::Catalog.register("test_dial", ["ticks"]) do |spec, ctx|
+      DUI::Widgets.slider(spec.number("ticks"), maximum: 12_f32, style: spec.style.to_ui_style(ctx.theme))
+    end
+    Designer::Catalog.lookup("test_dial").fields.should eq(["ticks"])
+    node, scope = design_doc({id: "clock", type: "test_dial", ticks: 7}).instantiate(design_context)
+    node[DUI::Amount].value.should eq(7)
+  ensure
+    scope.try(&.close)
+  end
+
+  it "builds sliced images, switch states and editable choices" do
+    context = design_context
+    texture = Garnet::Graphics::Texture.new(Garnet::Graphics::Image.new(16, 16, Bytes.new(16 * 16 * 4, 255_u8)))
+    context.textures["frame"] = Garnet::Graphics::TextureRegion.new(texture)
+    doc = design_doc({id: "settings", type: "column", style: {padding_left: 8, min_width: "50%"}, children: [
+      {id: "picture", type: "image", source: "frame", slice: 3, style: {height: 48}},
+      {id: "sound", type: "switch", text: "Sound", states: {selected: {background: "#ff0000"}}, style: {height: 32}},
+      {id: "device", type: "select", test_id: "display", options: ["Window", "Full"], style: {height: 32}},
+      {id: "tabs", type: "tabs", options: ["A", "B"], children: [{id: "audio", type: "column"}, {id: "video", type: "panel"}]},
+      {id: "radios", type: "radio_group", options: ["One", "Two"]},
+    ]})
+    node, _ = doc.instantiate(context)
+    driver = DUI::TestDriver.new(node, 360_f32, 500_f32)
+    node.children.first[DUI::BoxStyle].nine_patch.try(&.top).should eq(3)
+    driver.click(label: "Sound")
+    driver.router.move(0_f32, 0_f32)
+    driver.click(test_id: "display")
+    driver.refresh
+    node.children[1][DUI::BoxStyle].fill.should eq(Garnet::Color.hex(0xff0000))
+    driver.click(label: "Full")
+    node.children[2][DUI::Choice].value.should eq(1)
+    driver.click(label: "B")
+    node.children[3][DUI::Choice].value.should eq(1)
+  ensure
+    driver.try(&.root.close)
+  end
+end
+
+describe Designer::ScreenStack do
+  it "routes pages, traps modal input and restores the triggering control on back" do
+    doc = design_doc({type: "stack", id: "flow", children: [
+      {type: "column", id: "pause", children: [{type: "button", id: "options", navigate: "settings", text: "Settings"}]},
+      {type: "column", id: "settings", children: [{type: "button", id: "save", navigate: "confirm", text: "Save"}]},
+      {type: "column", id: "confirm", modal: true, style: {width: 200, height: 90}, children: [{type: "button", id: "cancel", navigate: "back", text: "Cancel"}]},
+    ]})
+    node, _ = doc.instantiate(design_context)
+    driver = DUI::TestDriver.new(node, 360_f32, 240_f32)
+    stack = node[Designer::Navigation].stack
+    driver.router.focused_id.should eq("options")
+    driver.key(:enter)
+    stack.current.should eq("settings")
+    driver.router.focused_id.should eq("save")
+    driver.key(:enter)
+    stack.current.should eq("confirm")
+    driver.router.focus_by_id("save").should be_false
+    driver.router.focused_id.should eq("cancel")
+    driver.key(:enter)
+    driver.router.focused_id.should eq("save")
+    driver.key(:escape)
+    driver.router.focused_id.should eq("options")
+    stack.back.should be_false
+  ensure
+    driver.try(&.root.close)
+  end
+end
