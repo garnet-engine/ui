@@ -770,7 +770,7 @@ children and accessibility metadata. Use `x-` for private style extensions.
 Unrecognized style keys fail validation.
 
 The v1 document supports checkbox, switch, slider, text_field, radio_group,
-select, tabs, image, list and stack alongside the original layout and text
+select, tabs, image, shape, list and stack alongside the original layout and text
 controls. The [designer specs](spec/designer_spec.cr) exercise each control.
 
 ```json
@@ -795,7 +795,9 @@ controls. The [designer specs](spec/designer_spec.cr) exercise each control.
   `choices` for nullable Int32 indices and `lists` for string arrays.
   Writable targets receive control edits. Captions accept numbers through
   the `{}` placeholder in `format`. A progress bar divides by its positive
-  `divisor` before clamping. A list recycles string rows of `row_height`
+  `divisor` before clamping. Use `bind_divisor` to read a changing maximum
+  from another numeric target. A nonpositive maximum empties the gauge.
+  Set `style.foreground` to tint the fill. A list recycles string rows of `row_height`
   and sends the action suffixed with a colon and the current zero-based index.
   Use `Model.new(strict: true)` and populate `commands` to reject unresolved
   bindings and commands on mount. Unbound v1 sample text remains supported.
@@ -817,7 +819,15 @@ controls. The [designer specs](spec/designer_spec.cr) exercise each control.
 - Set `states` to paint overrides keyed by hover, pressed, focus, selected
   or disabled. A positive `transition_ms` interpolates box paint on the
   retained clock. Pass `reduced_motion: true` for immediate changes.
-- Images resolve `source` through `context.textures`. Set `slice` to the inset
+  On a button, row, column, panel or scroll view, `bind_selected` reads a
+  boolean that drives the selected paint without changing keyboard focus.
+- Images resolve `source` through `context.textures`. An optional string
+  `bind` picks another texture key at runtime. An unrecognized value
+  displays the authored source. Use `mask` for a diamond, circle, triangle
+  or rectangle with the style's border and background. Use a `shape` node
+  for the same geometry without an image. Its `shape` defaults to rectangle
+  and `gradient_end` adds a horizontal fade to a second token or color.
+- For rectangular images without masks, set `slice` to the inset
   in source pixels for a nine-patch. The content importer reports image and
   theme dependencies. Use `role`, `accessible_name`, `tooltip` and `test_id`
   to expose controls to players and automation.

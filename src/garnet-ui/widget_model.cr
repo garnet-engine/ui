@@ -19,6 +19,7 @@ module Garnet::UI::Declarative
       condition(spec, "bind_enabled") do |target|
         UI.bind(node, Bind.apply(-> { target.read }) { |entity, value| entity << entity[Style].with_enabled(value) })
       end
+      condition(spec, "bind_selected") { |target| UI.bind(node, Bind.compute(Checked) { target.read }) }
       return unless key = spec.bind
       link(node, spec, key, ctx)
     end
@@ -34,7 +35,9 @@ module Garnet::UI::Declarative
     end
 
     private def link(node, spec, key, ctx)
-      if spec.type == "list"
+      if spec.type == "image"
+        return if ctx.values.has_key?(key)
+      elsif spec.type == "list"
         return if lists.has_key?(key)
       elsif spec.type.in?("label", "button", "rich_text")
         return if ctx.values.has_key?(key)
@@ -48,15 +51,23 @@ module Garnet::UI::Declarative
       raise ArgumentError.new("Missing or incompatible binding '#{key}' on #{spec.id}") if @strict
     end
 
+    private def progress(spec, number)
+      if key = spec.attributes["bind_divisor"]?.try(&.as_s)
+        maximum = numbers[key]?
+        raise ArgumentError.new("Missing numeric '#{key}' on #{spec.id}") if @strict && !maximum
+      end
+      fallback = spec.number("divisor", 1_f32)
+      Bind.value(Amount, ComputedTarget(Float32).new do
+        limit = maximum.try(&.read) || fallback
+        limit > 0 ? (number.read / limit).clamp(0_f32, 1_f32) : 0_f32
+      end)
+    end
+
     private def control(spec, key, ctx)
       case spec.type
       when "slider" then numbers[key]?.try { |target| Bind.value(Amount, target) }
       when "progress"
-        if number = numbers[key]?
-          divisor = spec.number("divisor", 1_f32)
-          raise ArgumentError.new("Invalid progress divisor") unless divisor > 0
-          Bind.value(Amount, ComputedTarget(Float32).new { (number.read / divisor).clamp(0_f32, 1_f32) })
-        end
+        numbers[key]?.try { |number| progress(spec, number) }
       when "checkbox", "switch"            then flags[key]?.try { |target| Bind.value(Checked, target) }
       when "radio_group", "tabs", "select" then choices[key]?.try { |target| Bind.value(Choice, target) }
       when "text_field"                    then ctx.values[key]?.try { |target| Bind.new(TextSync.new(target)) }

@@ -1,4 +1,5 @@
 require "./widget_model"
+require "./widget_graphics"
 
 module Garnet::UI
   struct FocusNeighbors < Garnet::Component
@@ -31,8 +32,8 @@ module Garnet::UI
         when "text_field"
           label = caption(spec, ctx, ctx.resolve_text(spec))
           Widgets.text_field(TextField.new(label.text, label.family, label.size, label.color, multiline: spec.flag?("multiline")), style)
-        when "image"
-          image(spec, ctx, style)
+        when "image", "shape"
+          graphic(spec, ctx, style)
         else
           choice(spec, ctx, style, children)
         end
@@ -94,16 +95,6 @@ module Garnet::UI
         end
       end
 
-      private def image(spec, ctx, style)
-        source = spec.attributes["source"]?.try(&.as_s) || ""
-        region = ctx.textures[source]? || raise ArgumentError.new("Missing texture '#{source}' on #{spec.id}")
-        slice = spec.number("slice").to_i
-        node = Widgets.panel(style)
-        node << BoxStyle.new(nine_patch: Graphics::NinePatch.new(region, slice, slice, slice, slice))
-        node << Semantics.new(:image)
-        node
-      end
-
       private def decorate(entity, spec, ctx, scope)
         attrs = spec.attributes
         semantics = entity[Semantics]?
@@ -124,7 +115,7 @@ module Garnet::UI
 
       private def paint(entity, spec, ctx, scope)
         attrs = spec.attributes
-        return if spec.type == "image"
+        return if spec.type.in?("image", "shape")
         box = spec.style.to_box_style(ctx.theme)
         if states = attrs["states"]?
           state_paint(entity, spec, ctx, scope, states, box)

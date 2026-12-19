@@ -7,17 +7,18 @@ module Garnet::UI::Declarative
     TEXT    = %w[text locale_key bind]
     RANGE   = %w[value bind]
     ENTRIES = {
-      "panel"       => WidgetDefinition.new("Layout", [] of String, true),
-      "row"         => WidgetDefinition.new("Layout", [] of String, true),
-      "column"      => WidgetDefinition.new("Layout", [] of String, true),
+      "panel"       => WidgetDefinition.new("Layout", %w[bind_selected], true),
+      "row"         => WidgetDefinition.new("Layout", %w[bind_selected], true),
+      "column"      => WidgetDefinition.new("Layout", %w[bind_selected], true),
       "stack"       => WidgetDefinition.new("Layout", %w[start], true),
-      "scroll_view" => WidgetDefinition.new("Layout", [] of String, true),
+      "scroll_view" => WidgetDefinition.new("Layout", %w[bind_selected], true),
       "spacer"      => WidgetDefinition.new("Layout", [] of String),
       "label"       => WidgetDefinition.new("Content", TEXT + %w[format]),
       "rich_text"   => WidgetDefinition.new("Content", %w[markup locale_key bind]),
-      "image"       => WidgetDefinition.new("Content", %w[source slice]),
-      "progress"    => WidgetDefinition.new("Content", RANGE + %w[divisor]),
-      "button"      => WidgetDefinition.new("Controls", TEXT + %w[action navigate format]),
+      "image"       => WidgetDefinition.new("Content", %w[source slice mask bind]),
+      "shape"       => WidgetDefinition.new("Content", %w[shape gradient_end]),
+      "progress"    => WidgetDefinition.new("Content", RANGE + %w[divisor bind_divisor]),
+      "button"      => WidgetDefinition.new("Controls", TEXT + %w[action navigate format bind_selected]),
       "checkbox"    => WidgetDefinition.new("Controls", %w[text locale_key checked bind]),
       "switch"      => WidgetDefinition.new("Controls", %w[text locale_key checked bind]),
       "slider"      => WidgetDefinition.new("Controls", RANGE + %w[minimum maximum step]),
@@ -107,7 +108,7 @@ module Garnet::UI::Declarative
     end
 
     private def check_inputs
-      %w[bind_visible bind_enabled tooltip accessible_name navigate format].each { |key| @attributes[key]?.try(&.as_s) }
+      %w[bind_visible bind_enabled bind_selected bind_divisor tooltip accessible_name navigate format].each { |key| @attributes[key]?.try(&.as_s) }
       %w[initial_focus modal checked multiline].each { |key| @attributes[key]?.try(&.as_bool) }
       if links = @attributes["focus"]?
         links.as_h.each do |direction, target|
@@ -115,11 +116,24 @@ module Garnet::UI::Declarative
           target.as_s
         end
       end
+      strings("items") if @type == "list"
+      if @attributes["bind_selected"]? && !@type.in?("button", "panel", "row", "column", "scroll_view")
+        raise ArgumentError.new("Unsupported bind_selected on #{@id}")
+      end
+      validate_graphic if @type.in?("image", "shape")
+    end
+
+    private def validate_graphic
       if @type == "image"
         raise ArgumentError.new("Missing texture source on #{@id}") if @attributes["source"]?.try(&.as_s.presence).nil?
         raise ArgumentError.new("Invalid image slice on #{@id}") if (@attributes["slice"]?.try(&.as_i) || 0) < 0
+        raise ArgumentError.new("Cannot mask a sliced image") if @attributes["mask"]? && number("slice") > 0
       end
-      strings("items") if @type == "list"
+      key = @type == "image" ? "mask" : "shape"
+      if kind = @attributes[key]?
+        raise ArgumentError.new("Invalid #{key} on #{@id}") unless kind.as_s.in?("circle", "diamond", "rectangle", "triangle")
+      end
+      @attributes["gradient_end"]?.try { |color| StyleSpec.new(foreground: color.as_s).resolved_foreground(Theme.dark) }
     end
 
     private def validate_content

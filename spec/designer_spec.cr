@@ -219,3 +219,81 @@ describe Designer::ScreenStack do
     driver.try(&.root.close)
   end
 end
+
+describe "HUD bindings" do
+  it "tracks changing maxima and selected highlights without replacing controls" do
+    ctx = design_context
+    maximum = 200_f32
+    active = false
+    ctx.model.numbers["hp"] = DUI::ComputedTarget(Float32).new { 50_f32 }
+    ctx.model.numbers["max"] = DUI::ComputedTarget(Float32).new { maximum }
+    ctx.model.flags["current"] = DUI::ComputedTarget(Bool).new { active }
+    tree = design_doc({id: "hero", type: "panel", bind_selected: "current", states: {selected: {background: "#ff0000"}}, children: [
+      {id: "hp", type: "progress", bind: "hp", bind_divisor: "max", style: {height: 8, foreground: "#00ff00"}},
+    ]})
+    node, _ = tree.instantiate(ctx)
+    driver = DUI::TestDriver.new(node, 200_f32, 64_f32)
+    gauge = node.children.first
+    gauge[DUI::Amount].value.should eq(0.25_f32)
+    gauge[DUI::Foreground].color.should eq(Garnet::Color.hex(0x00ff00))
+    active = true
+    maximum = 40_f32
+    driver.refresh
+    gauge[DUI::Amount].value.should eq(1_f32)
+    node[DUI::BoxStyle].fill.should eq(Garnet::Color.hex(0xff0000))
+    maximum = 0_f32
+    active = false
+    driver.refresh
+    gauge[DUI::Amount].value.should eq(0_f32)
+    node[DUI::BoxStyle].fill.should be_nil
+  ensure
+    driver.try(&.root.close)
+  end
+
+  it "swaps bound portraits, masks them, and falls back to the authored source" do
+    ctx = design_context
+    %w[a b].each do |id|
+      texture = Garnet::Graphics::Texture.new(Garnet::Graphics::Image.new(16, 16, Bytes.new(16 * 16 * 4, 255_u8)))
+      ctx.textures[id] = Garnet::Graphics::TextureRegion.new(texture)
+    end
+    actor = "a"
+    ctx.values["actor"] = DUI::ComputedTarget(String).new { actor }
+    node, _ = design_doc({type: "image", id: "turn", source: "a", bind: "actor", mask: "diamond", style: {width: 40, height: 40, border: 1, border_color: "primary"}}).instantiate(ctx)
+    driver = DUI::TestDriver.new(node, 64_f32, 64_f32)
+    initial = node[DUI::ContentPaint].draw
+    actor = "b"
+    driver.refresh
+    next_draw = node[DUI::ContentPaint].draw
+    next_draw.should_not eq(initial)
+    driver.refresh
+    node[DUI::ContentPaint].draw.should eq(next_draw)
+    actor = "unknown"
+    driver.refresh
+    node[DUI::ContentPaint].draw.should_not eq(next_draw)
+    expect_raises(ArgumentError, /mask/) { design_doc({type: "image", id: "bad", source: "a", mask: "ovalish"}) }
+    expect_raises(ArgumentError, /slice/) { design_doc({type: "image", id: "bad", source: "a", mask: "circle", slice: 3}) }
+  ensure
+    driver.try(&.root.close)
+  end
+end
+
+describe "Authored decoration" do
+  it "draws gradient shapes at the current layout size and rejects invalid paint" do
+    %w[rectangle diamond circle triangle].each do |kind|
+      node, scope = design_doc({id: "pip", type: "shape", shape: kind, gradient_end: "primary", style: {background: "#ffaa00", width: "50%", height: 12}}).instantiate(design_context)
+      root = DUI::Root.new(node)
+      root.layout(40_f32, 16_f32).drawing.should_not be_nil
+      root.layout(80_f32, 24_f32).drawing.should_not be_nil
+      root.close
+      scope.close
+    end
+    expect_raises(ArgumentError, /color/) { design_doc({type: "shape", id: "bad", gradient_end: "missing"}) }
+  end
+
+  it "rejects missing source bindings when the model is strict" do
+    ctx = Designer::MountContext.new(design_context.fonts, model: Designer::Model.new(strict: true))
+    ctx.model.numbers["now"] = DUI::ComputedTarget(Float32).new { 12_f32 }
+    expect_raises(ArgumentError, /missing/) { design_doc({type: "progress", id: "hp", bind: "now", bind_divisor: "missing"}).instantiate(ctx) }
+    expect_raises(ArgumentError, /unknown/) { design_doc({type: "panel", id: "row", bind_selected: "unknown"}).instantiate(ctx) }
+  end
+end
