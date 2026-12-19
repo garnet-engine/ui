@@ -831,3 +831,32 @@ controls. The [designer specs](spec/designer_spec.cr) exercise each control.
   in source pixels for a nine-patch. The content importer reports image and
   theme dependencies. Use `role`, `accessible_name`, `tooltip` and `test_id`
   to expose controls to players and automation.
+
+### Component inputs
+
+Declare public inputs beside a component's `root`. An instance can then set
+`"props": {"member": "nerea"}` to drive several bindings together.
+
+```json
+{
+  "inputs": {
+    "member": {
+      "type": "string",
+      "default": "koa",
+      "targets": [
+        {"id": "card", "field": "bind_visible", "format": "{}.present"},
+        {"id": "hp", "field": "bind", "format": "{}.hp"},
+        {"id": "hp", "field": "bind_divisor", "format": "{}.hp.max"}
+      ]
+    }
+  }
+}
+```
+
+Use `ComponentInputs.fields(node, document)` to discover editable string,
+boolean and number targets, including `style.opacity` and the `props.*` of
+nested instances. A format replaces each `{}` with the value for a string
+destination. Each destination belongs to one input. Resolution applies
+the source, variant, supplied input (or its default) and then local
+overrides. An omitted input without a default leaves the variant or source
+intact. Wrong types, unknown inputs and missing targets fail resolution.
