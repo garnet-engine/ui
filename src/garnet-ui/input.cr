@@ -894,6 +894,13 @@ module Garnet::UI
           next
         end
         if frame = @frame
+          if (links = @focused.try { |region| region.entity[FocusNeighbors]? }) &&
+             (id = links.targets[direction.to_s.downcase]?) &&
+             (neighbor = region_for_focus_id(frame, id)) && frame.visible_bounds(neighbor)
+            focus(neighbor)
+            changed = true
+            next
+          end
           candidates = frame.entries.select { |region| frame.valid?(region) && region.interaction.not_nil!.focusable? && frame.visible_bounds(region) }
           target = if focused = @focused
                      center_x, center_y = focused.center

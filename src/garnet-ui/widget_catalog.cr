@@ -1,0 +1,141 @@
+module Garnet::UI::Declarative
+  # One description for the palette, inspector, document validator and builder.
+  record WidgetDefinition, group : String, fields : Array(String), container : Bool = false,
+    builder : Proc(NodeSpec, MountContext, Entity)? = nil
+
+  class Catalog
+    TEXT    = %w[text locale_key bind]
+    RANGE   = %w[value bind]
+    ENTRIES = {
+      "panel"       => WidgetDefinition.new("Layout", [] of String, true),
+      "row"         => WidgetDefinition.new("Layout", [] of String, true),
+      "column"      => WidgetDefinition.new("Layout", [] of String, true),
+      "stack"       => WidgetDefinition.new("Layout", %w[start], true),
+      "scroll_view" => WidgetDefinition.new("Layout", [] of String, true),
+      "spacer"      => WidgetDefinition.new("Layout", [] of String),
+      "label"       => WidgetDefinition.new("Content", TEXT + %w[format]),
+      "rich_text"   => WidgetDefinition.new("Content", %w[markup locale_key bind]),
+      "image"       => WidgetDefinition.new("Content", %w[source slice]),
+      "progress"    => WidgetDefinition.new("Content", RANGE + %w[divisor]),
+      "button"      => WidgetDefinition.new("Controls", TEXT + %w[action navigate format]),
+      "checkbox"    => WidgetDefinition.new("Controls", %w[text locale_key checked bind]),
+      "switch"      => WidgetDefinition.new("Controls", %w[text locale_key checked bind]),
+      "slider"      => WidgetDefinition.new("Controls", RANGE + %w[minimum maximum step]),
+      "text_field"  => WidgetDefinition.new("Controls", %w[text bind multiline]),
+      "radio_group" => WidgetDefinition.new("Controls", %w[options selected bind]),
+      "select"      => WidgetDefinition.new("Controls", %w[options selected bind]),
+      "tabs"        => WidgetDefinition.new("Controls", %w[options selected bind], true),
+      "list"        => WidgetDefinition.new("Content", %w[items row_height bind action]),
+    }
+    STYLE_KEYS = %w[direction align justify width height min_width max_width min_height max_height basis
+      wrap absolute x y gap grow shrink padding padding_top padding_left padding_right padding_bottom
+      margin margin_top margin_left margin_right margin_bottom border radius border_color font_size
+      background foreground visible clip enabled opacity border_left border_right border_top border_bottom]
+
+    # Register project controls once at startup in both the game and Workshop.
+    def self.register(kind : String, fields : Array(String), *, container = false, &builder : NodeSpec, MountContext -> Entity) : Nil
+      raise ArgumentError.new("Invalid or duplicate widget type #{kind}") if kind.blank? || ENTRIES.has_key?(kind)
+      ENTRIES[kind] = WidgetDefinition.new("Project", fields.dup, container, builder)
+      VALID_TYPES << kind
+    end
+
+    def self.lookup(kind : String) : WidgetDefinition
+      ENTRIES[kind]? || raise ArgumentError.new("Unknown UI node type '#{kind}'")
+    end
+
+    def self.check_style(style)
+      style.each_key do |key|
+        if STYLE_KEYS.includes?(key)
+          check_property(key, style[key])
+          next
+        end
+        next if key.starts_with?("x-")
+        raise ArgumentError.new("Unknown UI style property '#{key}'")
+      end
+    end
+
+    private def self.check_property(key, value)
+      case key
+      when "wrap", "visible", "clip", "enabled", "absolute"
+        value.as_bool
+      when "min_width", "min_height", "max_width", "max_height", "basis", "width", "height"
+        length = value.to_s.rchop('%').to_f32?
+        raise ArgumentError.new("Invalid #{key}") unless length && length.finite? && length >= 0
+      when "align"
+        raise ArgumentError.new("Invalid alignment") unless value.as_s.in?("center", "start", "end", "stretch")
+      when "direction"
+        raise ArgumentError.new("Invalid direction") unless value.as_s.in?("column", "row", "column_reverse", "row_reverse")
+      when "justify"
+        raise ArgumentError.new("Invalid justification") unless value.as_s.in?("center", "start", "end", "space_between", "space_around", "space_evenly")
+      end
+    end
+  end
+
+  class NodeSpec
+    def number(key, fallback = 0_f32)
+      @attributes[key]?.try { |v| v.raw.as(Int64 | Float64).to_f32 } || fallback
+    end
+
+    def strings(key)
+      @attributes[key]?.try(&.as_a.map(&.as_s)) || [] of String
+    end
+
+    def flag?(key)
+      @attributes[key]?.try(&.as_bool) || false
+    end
+
+    def validate_fields
+      definition = Catalog.lookup(@type)
+      if !definition.container && !@children.empty?
+        raise ArgumentError.new("#{@id} cannot contain children")
+      end
+      if definition.fields.includes?("options")
+        count = strings("options").size
+        unless number("selected").to_i.in?(0...count)
+          raise ArgumentError.new("#{@id} needs a valid selection and at least one option")
+        end
+        if @type == "tabs" && @children.size != count
+          raise ArgumentError.new("#{@id} needs one page per tab")
+        end
+      end
+      if @type == "slider"
+        raise ArgumentError.new("Invalid slider range for #{@id}") unless number("minimum") < number("maximum", 1_f32) && number("step") >= 0
+      end
+      validate_content
+      check_inputs
+      raise ArgumentError.new("A stack needs a page") if @type == "stack" && @children.empty?
+    end
+
+    private def check_inputs
+      %w[bind_visible bind_enabled tooltip accessible_name navigate format].each { |key| @attributes[key]?.try(&.as_s) }
+      %w[initial_focus modal checked multiline].each { |key| @attributes[key]?.try(&.as_bool) }
+      if links = @attributes["focus"]?
+        links.as_h.each do |direction, target|
+          raise ArgumentError.new("Invalid focus direction on #{@id}") unless direction.in?("left", "right", "up", "down")
+          target.as_s
+        end
+      end
+      if @type == "image"
+        raise ArgumentError.new("Missing texture source on #{@id}") if @attributes["source"]?.try(&.as_s.presence).nil?
+        raise ArgumentError.new("Invalid image slice on #{@id}") if (@attributes["slice"]?.try(&.as_i) || 0) < 0
+      end
+      strings("items") if @type == "list"
+    end
+
+    private def validate_content
+      Role.parse(@attributes["role"].as_s) if @attributes.has_key?("role")
+      raise ArgumentError.new("Invalid row height") if number("row_height", 28_f32) <= 0
+      raise ArgumentError.new("Invalid divisor") if number("divisor", 1_f32) <= 0
+      raise ArgumentError.new("Invalid transition time") if number("transition_ms") < 0
+      if states = @attributes["states"]?
+        states.as_h.each do |state, changes|
+          raise ArgumentError.new("Invalid state '#{state}'") unless state.in?("disabled", "focus", "pressed", "hover", "selected", "normal")
+          changes.as_h.each_key do |key|
+            raise ArgumentError.new("Invalid state paint '#{key}'") unless key.in?("background", "border", "border_color", "radius", "opacity")
+          end
+          StyleSpec.from_any(changes).to_box_style(Theme.dark)
+        end
+      end
+    end
+  end
+end
