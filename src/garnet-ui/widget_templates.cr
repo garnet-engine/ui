@@ -1,9 +1,12 @@
+require "./component_inputs"
+
 module Garnet::UI::Declarative
   # Resolve without mutating the authored tree. Child IDs, automation IDs
   # and internal navigation links are local to the component instance.
   class Templates
     private alias Map = Hash(String, JSON::Any)
-    private record Instance, prefix : String, root : String, variant : Map, overrides : Map, slots : Map
+    private record Instance, prefix : String, root : String, variant : Map, inputs : Map, overrides : Map, slots : Map
+    @contracts = {} of String => ComponentInputs
     @ids = Set(String).new
     @active = Set(String).new
 
@@ -38,17 +41,19 @@ module Garnet::UI::Declarative
                   Map.new
                 end
       prefix = fields["id"].as_s
-      context = Instance.new(prefix, source["id"].as_s, variant, fields["overrides"]?.try(&.as_h) || Map.new,
+      contract = @contracts[name] ||= ComponentInputs.new(definition, @document)
+      inputs = contract.patches(fields["props"]?.try(&.as_h))
+      context = Instance.new(prefix, source["id"].as_s, variant, inputs, fields["overrides"]?.try(&.as_h) || Map.new,
         fields["slots"]?.try(&.as_h) || Map.new)
       expanded = resolve(source, depth + 1, context)
       @active.delete(name)
-      merge(expanded.as_h, fields.reject("type", "component", "variant", "overrides", "slots", "children"))
+      merge(expanded.as_h, fields.reject("type", "component", "variant", "overrides", "slots", "props", "children"))
       apply_styles(expanded.as_h)
       expanded
     end
 
     private def apply_instance(fields, local, instance)
-      {instance.variant, instance.overrides}.each do |patches|
+      {instance.variant, instance.inputs, instance.overrides}.each do |patches|
         if patch = patches[local]?
           merge(fields, patch.as_h)
         end
@@ -76,7 +81,7 @@ module Garnet::UI::Declarative
 
     private def merge(dest, changes)
       changes.each do |key, value|
-        if key == "style" && (style = dest[key]?)
+        if key.in?("style", "props") && (style = dest[key]?)
           dest[key] = JSON::Any.new(style.as_h.merge(value.as_h))
         else
           dest[key] = value

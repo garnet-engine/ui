@@ -297,3 +297,82 @@ describe "Authored decoration" do
     expect_raises(ArgumentError, /unknown/) { design_doc({type: "panel", id: "row", bind_selected: "unknown"}).instantiate(ctx) }
   end
 end
+
+private def card_inputs
+  JSON.parse(<<-JSON)
+    {"schema":"garnet-ui-v1","components":{
+      "badge":{"root":{"id":"tag","type":"label","text":"Member"},
+        "inputs":{"caption":{"type":"string","targets":[{"id":"tag","field":"text"}]}}},
+      "card":{"root":{"id":"base","type":"column","children":[
+        {"id":"tag","type":"instance","component":"badge"},
+        {"id":"hp","type":"progress","value":0.1},
+        {"id":"active","type":"checkbox","checked":true}]},
+        "inputs":{
+          "member":{"type":"string","default":"koa","targets":[
+            {"id":"base","field":"bind_visible","format":"{}.present"},
+            {"id":"hp","field":"bind","format":"{}.hp"},
+            {"id":"tag","field":"props.caption"}]},
+          "fraction":{"type":"number","targets":[{"id":"hp","field":"value"}]},
+          "enabled":{"type":"boolean","targets":[{"id":"active","field":"checked"}]}
+        },
+        "variants":{"full":{"hp":{"value":1}}}
+      }},
+    "root":{"id":"party","type":"row","children":[
+      {"id":"a","type":"instance","component":"card","variant":"full",
+        "props":{"member":"nerea","fraction":0.4,"enabled":false}},
+      {"id":"b","type":"instance","component":"card","overrides":{"hp":{"bind":"custom"}}}
+    ]}}
+    JSON
+end
+
+describe "Component inputs" do
+  it "fans out one value, forwards nested props and keeps source and sibling defaults intact" do
+    data = card_inputs
+    original = data.to_json
+    a, b = Designer::Document.from_any(data).root.children
+    a.attributes["bind_visible"].as_s.should eq("nerea.present")
+    a.children.first.text.should eq("nerea")
+    a.children[1].bind.should eq("nerea.hp")
+    a.children[1].value.should eq(0.4_f32)
+    a.children.last.flag?("checked").should be_false
+    b.children.first.text.should eq("koa")
+    b.children[1].bind.should eq("custom")
+    b.children[1].value.should eq(0.1_f32)
+    b.children.last.flag?("checked").should be_true
+    a.attributes.has_key?("props").should be_false
+    data.to_json.should eq(original)
+  end
+
+  it "merges style inputs and formats numeric values without erasing existing paint" do
+    data = card_inputs
+    inputs = data["components"]["card"]["inputs"]
+    inputs["fraction"]["targets"].as_a << JSON.parse(%({"id":"hp","field":"style.opacity"}))
+    inputs["fraction"]["targets"].as_a << JSON.parse(%({"id":"hp","field":"tooltip","format":"Level {}"}))
+    bar = data["components"]["card"]["root"]["children"][1]
+    bar.as_h["style"] = JSON.parse(%({"radius":5}))
+    a, b = Designer::Document.from_any(data).root.children
+    a.children[1].attributes["style"]["opacity"].as_f.should eq(0.4)
+    a.children[1].attributes["style"]["radius"].as_i.should eq(5)
+    a.children[1].attributes["tooltip"].as_s.should eq("Level 0.4")
+    b.children[1].attributes["style"]["opacity"]?.should be_nil
+    inputs["fraction"].as_h["default"] = JSON::Any.new("bad")
+    expect_raises(ArgumentError, /fraction/) { Designer::Document.from_any(data) }
+  end
+
+  it "rejects invalid values, unknown inputs, duplicate targets and structural edits" do
+    {"member" => "0", "fraction" => "\"0.1\"", "enabled" => "1", "typo" => "false"}.each do |key, value|
+      data = card_inputs
+      data["root"]["children"][0]["props"].as_h[key] = JSON.parse(value)
+      expect_raises(ArgumentError, /#{key}/) { Designer::Document.from_any(data) }
+    end
+    %w[id children style text props.unknown].each do |field|
+      data = card_inputs
+      data["components"]["card"]["inputs"]["member"]["targets"][2].as_h["field"] = JSON::Any.new(field)
+      expect_raises(ArgumentError, /#{field}/) { Designer::Document.from_any(data) }
+    end
+    data = card_inputs
+    targets = data["components"]["card"]["inputs"]["member"]["targets"].as_a
+    targets << targets.first
+    expect_raises(ArgumentError, /Duplicate/) { Designer::Document.from_any(data) }
+  end
+end
