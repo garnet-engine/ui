@@ -1,4 +1,5 @@
 require "garnet-input"
+require "./dispatch_trace"
 
 module Garnet::UI
   # A virtual control can reveal a destination while handling directional
@@ -349,6 +350,8 @@ module Garnet::UI
   # frame's layout units. Route host input on the UI owner and use `Event#defer`
   # to schedule operations that would otherwise reenter the router.
   class Router
+    # Attach a bounded trace when inspecting routed UI input.
+    property trace : DispatchTrace?
     @frame : Frame?
     @hover = [] of Entity
     @pressed : Region?
@@ -1438,6 +1441,8 @@ module Garnet::UI
                      payload : DragPayload? = nil, dropped : Bool = false) : Event
       event = Event.new(kind, region.entity, @x, @y, @deferred, pointer_id, pointer_position ? region.local(@x, @y) : nil,
         region.width, @world, @pointer, @modifiers, button, payload, dropped)
+      trace = @trace.try(&.begin_event(kind, region))
+      completed = false
       begin
         # Snapshot all listeners before invoking any; additions wait for next event.
         listeners = region.path.map { |entity| {entity, entity[Interactive]?.try(&.state.listeners) || [] of Subscription} }
@@ -1457,11 +1462,14 @@ module Garnet::UI
           event.phase = phase
           subscriptions.each do |subscription|
             break if event.immediate_stopped? || !valid?(region)
-            subscription.call(event) if subscription.active? && subscription.accepts?(event) && subscription.capture? == capture
+            next unless subscription.active? && subscription.accepts?(event) && subscription.capture? == capture
+            trace ? trace.invoke(subscription, event, capture) : subscription.call(event)
           end
         end
+        completed = true
       ensure
         event.finish
+        trace.try(&.finish(event, !completed))
       end
       event
     end

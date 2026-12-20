@@ -478,3 +478,62 @@ ensure
   router.try &.close
   ui.try &.close
 end
+
+describe U::DispatchTrace do
+  it "captures actual dispatch order, prevention and stopping without invoking skipped listeners" do
+    ui, root, button, router = ui_fixture
+    root << Garnet::Name.new("screen")
+    root << U::Interactive.new(U::Interaction.new(focusable: false))
+    button << Garnet::Name.new("apply")
+    button << U::Semantics.new(:button, "Save", test_id: "save-button")
+    root[U::Interactive].state.on(:click, capture: true) { |event| event.prevent_default }
+    button[U::Interactive].state.on(:click) { |event| event.stop_immediate_propagation }
+    root[U::Interactive].state.on(:click) { |_| fail("Propagation should stop") }
+    router.present(ui.layout(200_f32, 100_f32))
+    router.trace.should be_nil
+    trace = router.trace = U::DispatchTrace.new(3)
+    router.move(15_f32, 15_f32)
+    router.down
+    router.up
+    trace.entries.size.should eq(3)
+    click = trace.entries.last
+    click.kind.click?.should be_true
+    click.path.map(&.name).should eq(["screen", "apply"])
+    click.path.last.test_id.should eq("save-button")
+    click.handlers.map(&.phase).should eq([U::Phase::Capture, U::Phase::Target])
+    click.prevented.should be_true
+    click.stopped.should be_true
+    click.failed.should be_false
+    click.duration.should be >= click.handlers.sum(&.duration)
+    trace.paused = true
+    router.activate
+    trace.entries.last.sequence.should eq(click.sequence)
+    trace.clear
+    trace.entries.should be_empty
+    trace.paused = false
+    router.move(16_f32, 15_f32)
+    trace.entries.should be_empty
+    router.trace = U::DispatchTrace.new(moves: true)
+    router.move(17_f32, 15_f32)
+    router.trace.try(&.entries.last.kind.pointer_move?).should be_true
+  ensure
+    router.try(&.close)
+    ui.try(&.close)
+  end
+
+  it "keeps a failed invocation and preserves normal error handling" do
+    ui, _, button, router = ui_fixture
+    button[U::Interactive].state.on(:click) { |_| raise "failed command" }
+    trace = router.trace = U::DispatchTrace.new
+    router.present(ui.layout(200_f32, 100_f32))
+    router.move(15_f32, 15_f32)
+    router.down
+    expect_raises(Exception, "failed command") { router.up }
+    trace.entries.last.failed.should be_true
+    trace.entries.last.handlers.last.failed.should be_true
+    expect_raises(ArgumentError) { U::DispatchTrace.new(0) }
+  ensure
+    router.try(&.close)
+    ui.try(&.close)
+  end
+end

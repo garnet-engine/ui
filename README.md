@@ -123,6 +123,17 @@ visual transforms or Z do not change hit testing until a new frame is presented;
 current destruction, detachment, disabled and hidden state is checked before
 every listener invocation.
 
+Assign `router.trace = Garnet::UI::DispatchTrace.new(100)` to inspect the
+last 100 routed events. Read `trace.entries` in dispatch order. Each entry
+records the target path (widget names and test IDs), local coordinates,
+the listeners actually called in capture, target and bubble order, elapsed
+time, propagation stops, default prevention and failures. Listener timings
+exclude deferred work. Dispatch time includes tracing overhead. The trace
+stores no live entities, text input or drag payloads. Pointer moves and
+drag-over events are omitted unless `moves: true` is passed. Use
+`trace.paused = true` to freeze, `trace.clear` to discard history, or
+`router.trace = nil` to detach. No trace is installed by default.
+
 Hosts can compare `Router#idle_input_key` alongside scene and layout revisions
 to skip drawing an unchanged frame, even while a built-in text field has
 focus. The key tracks selection, preedit, text and routed events. A `nil`
