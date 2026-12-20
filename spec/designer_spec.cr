@@ -794,3 +794,108 @@ describe "Mirrored collection navigation" do
     driver.try &.close
   end
 end
+
+describe "typed UI commands" do
+  it "routes one click to its declared handler with defaults, without legacy dispatch or shared payloads" do
+    buy = Designer::CommandDefinition.new("Shop.buy", [
+      Designer::WidgetProperty.integer("quantity", 1, minimum: 1, maximum: 5),
+      Designer::WidgetProperty.boolean("gift", false),
+    ])
+    schema = Designer::ModelSchema.register("spec.shop", {} of String => String, ["Leave"], definitions: {"Buy" => buy})
+    schema.commands.should eq(["Leave", "Buy"])
+    doc = Designer::Document.from_json(%({"schema":"garnet-ui-v1","model":"spec.shop","root":{"id":"checkout","test_id":"pay","type":"button","text":"Buy","action":"Buy","arguments":{"quantity":3}}}))
+    doc.validate_bindings!
+    model = Designer::Model.new(strict: true)
+    ctx = Designer::MountContext.new(design_context.fonts, model: model, on_action: ->(_id : String) { fail "unexpected legacy action"; nil })
+    expect_raises(ArgumentError, /Shop.buy/) { doc.instantiate(ctx) }
+    events = [] of Designer::CommandEvent
+    model.handle("Shop.buy") { |event| events << event }
+    expect_raises(ArgumentError, /Shop.buy/) { model.handle("Shop.buy") { |_| } }
+    root, _ = doc.instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 320_f32, 120_f32)
+    driver.click(test_id: "pay")
+    events.size.should eq(1)
+    event = events.first
+    event.action.should eq("Buy")
+    event.source.should eq("checkout")
+    event.item_id.should be_nil
+    event.arguments["quantity"].as_i.should eq(3)
+    event.arguments["gift"].as_bool.should be_false
+    event.arguments.clear
+    driver.key(:enter)
+    events.size.should eq(2)
+    events.last.arguments["quantity"].as_i.should eq(3)
+  ensure
+    driver.try(&.root.close)
+  end
+
+  it "rejects malformed arguments, stale names and out of range values before dispatch" do
+    field = Designer::WidgetProperty.integer("quantity", 1, minimum: 1)
+    buy = Designer::CommandDefinition.new("Shop.buy", [field])
+    Designer::ModelSchema.register("spec.bad-purchase", {} of String => String, ["Leave"], definitions: {"Buy" => buy})
+    {"Buy" => [%({"quantity":"2"}), %({"quantity":0}), %({"typo":2}), "[]"], "Leave" => ["{}"], "Missing" => ["{}"]}.each do |action, values|
+      values.each do |args|
+        doc = Designer::Document.from_json(%({"schema":"garnet-ui-v1","model":"spec.bad-purchase","root":{"id":"buy","type":"button","action":"#{action}","arguments":#{args}}}))
+        doc.binding_issues.first.first.should eq("buy")
+        expect_raises(ArgumentError) { doc.validate_bindings! }
+      end
+    end
+    expect_raises(ArgumentError) { Designer::CommandDefinition.new("Shop.buy", [field, field]) }
+    expect_raises(ArgumentError) { Designer::ModelSchema.register("spec.dupe", {} of String => String, ["Buy"], definitions: {"Buy" => buy}) }
+    expect_raises(ArgumentError) { design_doc({id: "bad", type: "button", action: "Buy", arguments: {quantity: 3}}).validate_bindings! }
+  end
+
+  it "dispatches the current stable item ID once from a recycled child button" do
+    equip = Designer::CommandDefinition.new("Inventory.equip", [Designer::WidgetProperty.choice("hand", "left", %w[left right])])
+    Designer::ModelSchema.register("spec.items", {} of String => String, collections: {"skills" => skill_catalog}, definitions: {"Equip" => equip})
+    ctx = design_context
+    events = [] of Designer::CommandEvent
+    ctx.model.handle("Inventory.equip") { |event| events << event }
+    bag = skill_catalog.create(inventory_rows)
+    ctx.model.collections["skills"] = bag
+    doc = Designer::Document.from_json({schema: Designer::SCHEMA, model: "spec.items", root: {id: "skills", type: "collection", bind: "skills", style: {height: 120}, children: [
+      {id: "button", test_id: "equip", type: "button", action: "Equip", arguments: {hand: "right"}, text: "Equip", style: {height: 40}},
+    ]}}.to_json)
+    root, _ = doc.instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 320_f32, 120_f32)
+    driver.click(test_id: "skills.key-1.equip")
+    bag.replace(inventory_rows.reverse!)
+    driver.refresh
+    driver.router.focus_by_id("skills.key-999.button").should be_true
+    driver.key(:enter)
+    events.map(&.item_id).should eq(["key-1", "key-999"])
+    events.last.arguments["hand"].as_s.should eq("right")
+    bag.selected.should eq("key-999")
+  ensure
+    driver.try(&.root.close)
+  end
+end
+
+describe "typed UI commands" do
+  it "preserves list indices and dispatches a drop only once" do
+    route = Designer::CommandDefinition.new("Inventory.choose")
+    Designer::ModelSchema.register("spec.choose", {"bag" => "list"}, definitions: {"Choose" => route}, collections: {"skills" => skill_catalog})
+    ctx = design_context
+    calls = [] of Tuple(String, String?)
+    ctx.model.handle("Inventory.choose") { |event| calls << {event.source, event.item_id} }
+    ctx.model.collections["skills"] = skill_catalog.create(inventory_rows.first(12))
+    ctx.model.lists["bag"] = DUI::ComputedTarget(Array(String)).new { ["Hat", "Boots"] }
+    doc = Designer::Document.from_json({schema: Designer::SCHEMA, model: "spec.choose", root: {type: "column", id: "root", children: [
+      {id: "skills", type: "collection", bind: "skills", action: "Choose", draggable: true, style: {height: 120}},
+      {id: "target", type: "button", action: "Choose", drop_collection: "skills", text: "Equip", style: {height: 50}},
+      {id: "items", type: "list", bind: "bag", action: "Choose", style: {height: 100}},
+    ]}}.to_json)
+    root, _ = doc.instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 300_f32, 300_f32)
+    driver.click(test_id: "skills.key-1")
+    driver.router.move(20_f32, 8_f32)
+    driver.router.down
+    driver.router.move(30_f32, 36_f32)
+    driver.router.move(30_f32, 140_f32)
+    driver.router.up
+    driver.click(label: "Boots")
+    calls.should eq([{"skills", "key-1"}, {"target", "key-0"}, {"items", "1"}])
+  ensure
+    driver.try(&.root.close)
+  end
+end

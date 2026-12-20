@@ -25,14 +25,26 @@ module Garnet::UI::Declarative
       !!current.try { |item| item.id == @view.source.selected }
     end
 
-    def activate(ctx, command)
+    def activate(ctx, command, route = nil)
       item = current || return
       @view.source.select(item.id)
-      ctx.dispatch_item(command, item.id) if command
+      if route
+        route.call(item.id)
+      elsif command
+        ctx.dispatch_item(command, item.id)
+      end
     end
 
     def context(ctx)
       model = Model.new
+      ctx.model.each_handler do |destination, handler|
+        model.handle(destination) do |event|
+          if item = current
+            @view.source.select(item.id)
+            handler.call(event.copy_with(item_id: item.id))
+          end
+        end
+      end
       model.numbers.merge!(ctx.model.numbers)
       model.flags.merge!(ctx.model.flags)
       model.choices.merge!(ctx.model.choices)
@@ -113,6 +125,7 @@ module Garnet::UI::Declarative
     end
 
     private def wire_cell(node, spec, ctx, cell)
+      route = command_route(spec, ctx)
       pressed = nil.as(String?)
       node[Interactive].state.on(:pointer_down, capture: true) { |_| pressed = cell.current.try(&.id) }
       node[Interactive].state.on(:click, capture: true) do |event|
@@ -120,7 +133,7 @@ module Garnet::UI::Declarative
       end
       node[Interactive].state.on(:click) do |event|
         next unless event.phase.target?
-        cell.activate(ctx, spec.action)
+        cell.activate(ctx, spec.action, route)
       end
       if spec.flag?("draggable")
         node << Draggable.new(-> {
@@ -149,13 +162,14 @@ module Garnet::UI::Declarative
     private def attach_drop(entity, spec, ctx)
       key = spec.attributes["drop_collection"].as_s
       action = spec.action || return
+      route = command_route(spec, ctx)
       entity << Droppable.new(["collection:#{key}"])
       entity[Interactive].state.on(:drop) do |event|
         if id = event.payload.try(&.items.first?)
           if source = ctx.model.collections[key]?
             next unless source.items.any?(&.id.==(id))
             source.select(id)
-            ctx.dispatch_item(action, id)
+            route ? route.call(id) : ctx.dispatch_item(action, id)
           end
         end
       end

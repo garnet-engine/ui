@@ -1,3 +1,5 @@
+require "./command_definition"
+
 module Garnet::UI::Declarative
   # Projects register their model once in shared startup code. A schema
   # describes the allowed keys without instantiating a game or reading ECS data.
@@ -11,12 +13,13 @@ module Garnet::UI::Declarative
     getter fields : Hash(String, String)
     getter collections : Hash(String, CollectionSchema)
     getter commands : Array(String)
+    getter definitions : Hash(String, CommandDefinition)
     getter scenarios : Hash(String, Samples)
 
     def self.register(name : String, fields : Hash(String, String), commands = [] of String,
-                      *, scenarios = {} of String => Samples, collections = {} of String => CollectionSchema) : ModelSchema
+                      *, definitions = {} of String => CommandDefinition, scenarios = {} of String => Samples, collections = {} of String => CollectionSchema) : ModelSchema
       raise ArgumentError.new("Duplicate or blank UI model '#{name}'") if name.blank? || @@schemas.has_key?(name)
-      @@schemas[name] = new(name, fields.dup, commands.dup, scenarios.clone, collections.dup)
+      @@schemas[name] = new(name, fields.dup, commands + definitions.keys, scenarios.clone, collections.dup, definitions.dup)
     end
 
     def self.find(name : String?) : ModelSchema?
@@ -31,7 +34,7 @@ module Garnet::UI::Declarative
       @@schemas.values
     end
 
-    private def initialize(@name, @fields, @commands, @scenarios, @collections)
+    private def initialize(@name, @fields, @commands, @scenarios, @collections, @definitions)
       fields.each do |key, kind|
         raise ArgumentError.new("Invalid field '#{key}' of type '#{kind}'") if key.blank? || !KINDS.includes?(kind)
       end
@@ -139,10 +142,25 @@ module Garnet::UI::Declarative
         issues << {node.id, "A drop target needs a command"}
       end
       if action = node.action
-        if !commands.includes?(action) || (context && !context.model.commands.includes?(action))
+        if definition = definitions[action]?
+          inspect_route(node, definition, issues, context)
+        elsif !commands.includes?(action) || (context && !context.model.commands.includes?(action))
           issues << {node.id, "Unknown command '#{action}' in #{name}"}
+        elsif node.attributes.has_key?("arguments")
+          issues << {node.id, "#{action} does not accept arguments"}
         end
+      elsif node.attributes.has_key?("arguments")
+        issues << {node.id, "Arguments need a command"}
       end
+    end
+
+    private def inspect_route(node, definition, issues, context)
+      definition.resolve(node)
+      if context && !context.model.handler(definition.destination)
+        issues << {node.id, "Missing handler '#{definition.destination}' for #{node.action}"}
+      end
+    rescue error : ArgumentError
+      issues << {node.id, error.message.to_s}
     end
 
     private def available?(ctx, key, kind)
@@ -166,8 +184,15 @@ module Garnet::UI::Declarative
         else
           issues << {root.id, "Unknown UI model '#{name}'"}
         end
+      else
+        check_unscoped_arguments(root, issues)
       end
       issues
+    end
+
+    private def check_unscoped_arguments(node, issues)
+      issues << {node.id, "Arguments need a registered model"} if node.attributes.has_key?("arguments")
+      node.children.each { |child| check_unscoped_arguments(child, issues) }
     end
 
     def validate_bindings!(context : MountContext? = nil) : Nil

@@ -85,11 +85,14 @@ module Garnet::UI
         entries = spec.strings("items")
         data = spec.bind.try { |key| ctx.model.lists[key]? }
         rows = -> { data.try(&.read) || entries }
+        route = command_route(spec, ctx)
         Widgets.virtual_list(-> { rows.call.size }, spec.number("row_height", 28_f32), layout: style.layout) do |slot|
           label = caption(spec, ctx, "")
           item = spec.action ? Widgets.button(label) : Widgets.label(label)
           item << Bind.text { rows.call[slot[RowIndex].value]? || "" }
-          if (command = spec.action) && (handler = ctx.on_action)
+          if route
+            item[Interactive].state.on(:click) { |_| route.call(slot[RowIndex].value.to_s) }
+          elsif (command = spec.action) && (handler = ctx.on_action)
             item[Interactive].state.on(:click) { |_| handler.call("#{command}:#{slot[RowIndex].value}") }
           end
           item
