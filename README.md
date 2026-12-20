@@ -791,6 +791,40 @@ an entity from `spec.attributes` and `ctx`. The document attaches the name,
 children and accessibility metadata. Use `x-` for private style extensions.
 Unrecognized style keys fail validation.
 
+Use `properties:` for project-specific fields with typed defaults. The
+same declaration supplies validation, text conversion and JSON Schema
+metadata. Keep shared attributes like `text` and `action` in the existing
+field list. A key can appear only once.
+
+```crystal
+alias Property = Garnet::UI::Declarative::WidgetProperty
+Garnet::UI::Declarative::Catalog.register("charge", properties: [
+  Property.number("fraction", 0.75, minimum: 0, maximum: 1, label: "Fill"),
+  Property.text("caption", "Energy"),
+]) do |spec, _|
+  Garnet::UI::Widgets.progress(spec.number("fraction"), label: spec.attributes["caption"].as_s)
+end
+```
+
+`number` accepts finite numeric values representable as Float32.
+`integer` accepts Int32 values. Both support inclusive bounds.
+`boolean`, `text` and `choice` accept JSON booleans, strings and one
+of the declared strings respectively. Read the ordered definitions with
+`Catalog.lookup("charge").properties`. Each property exposes its `key`,
+`label`, `kind`, `default`, `schema` and `parse(text)`.
+
+The loader fills omitted values after resolving component overrides and
+leaves the source JSON unchanged. Explicit nulls, wrong types and invalid
+values raise an error naming the widget and property before mounting.
+See [the radial meter example](examples/radial_meter.cr) for a segmented
+control using all five property types. Call `RadialMeter.register` once
+in each process that reads the screen, then try this node.
+
+```json
+{"id":"mana","type":"radial_meter","caption":"Mana","fraction":0.625,
+ "segments":12,"style":{"width":96,"height":96,"foreground":"primary"}}
+```
+
 ### Layout for translated screens
 
 Pass the player's locale to `MountContext` when mounting a document.

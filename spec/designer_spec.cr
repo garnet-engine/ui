@@ -3,6 +3,7 @@ require "../src/garnet-ui"
 require "../src/garnet-ui/testing"
 require "garnet-text-harfbuzz"
 require "harfbuzz/testing"
+require "../examples/radial_meter"
 
 private alias Designer = Garnet::UI::Declarative
 private alias DUI = Garnet::UI
@@ -153,6 +154,77 @@ describe Designer::Templates do
 end
 
 describe Designer::Catalog do
+  it "draws and labels a registered radial meter from its resolved properties" do
+    RadialMeter.register
+    doc = design_doc({id: "mana", type: "radial_meter", fraction: 0.625, segments: 4,
+                      origin: "left", clockwise: false, caption: "Mana"})
+    node, scope = doc.instantiate(design_context)
+    node[DUI::Semantics].label.should eq("Mana")
+    node[DUI::Amount].value.should eq(0.625)
+    paint = node[DUI::ContentPaint].draw
+    # Four track segments, two complete arcs and one partial arc.
+    Garnet::Graphics::Drawing.record { |canvas| paint.call(canvas, 96_f32, 80_f32) }.size.should eq(7)
+    Garnet::Graphics::Drawing.record { |canvas| paint.call(canvas, 0_f32, 80_f32) }.should be_empty
+    expect_raises(ArgumentError, /mana.*clockwise/) { design_doc({id: "mana", type: "radial_meter", clockwise: "false"}) }
+    expect_raises(ArgumentError, /mana.*origin/) { design_doc({id: "mana", type: "radial_meter", origin: "diagonal"}) }
+  ensure
+    scope.try(&.close)
+  end
+
+  it "resolves typed widget properties after template expansion without modifying the authored document" do
+    fields = [
+      Designer::WidgetProperty.number("fraction", 0.5, minimum: 0, maximum: 1, label: "Fill"),
+      Designer::WidgetProperty.integer("ticks", 12, minimum: 1, maximum: 60),
+      Designer::WidgetProperty.boolean("clockwise", true),
+      Designer::WidgetProperty.choice("origin", "top", %w[top left]),
+      Designer::WidgetProperty.text("caption", "Energy"),
+    ]
+    Designer::Catalog.register("test_gauge", properties: fields) do |spec, _|
+      DUI::Widgets.progress(spec.number("fraction"), label: spec.attributes["caption"].as_s)
+    end
+    definition = Designer::Catalog.lookup("test_gauge")
+    definition.fields.should eq(%w[fraction ticks clockwise origin caption])
+    definition.properties.first.schema["title"].as_s.should eq("Fill")
+    definition.properties.first.schema["maximum"].as_f.should eq(1)
+    definition.properties[3].schema["enum"].as_a.map(&.as_s).should eq(%w[top left])
+    source = JSON.parse(<<-JSON)
+      {"schema":"garnet-ui-v1","components":{"meter":{"root":{"id":"dial","type":"test_gauge"}}},
+       "root":{"type":"instance","id":"mana","component":"meter","overrides":{"dial":{"fraction":0.75,"clockwise":false}}}}
+      JSON
+    before = source.to_json
+    doc = Designer::Document.from_any(source)
+    doc.root.attributes["ticks"].as_i.should eq(12)
+    doc.root.attributes["caption"].as_s.should eq("Energy")
+    doc.root.flag?("clockwise").should be_false
+    source.to_json.should eq(before)
+    node, scope = doc.instantiate(design_context)
+    node[DUI::Amount].value.should eq(0.75)
+    source["root"]["overrides"]["dial"].as_h["fraction"] = JSON::Any.new(1.01)
+    expect_raises(ArgumentError, /mana.*fraction/) { Designer::Document.from_any(source) }
+  ensure
+    scope.try(&.close)
+  end
+
+  it "validates typed widget input and rejects ambiguous registrations before changing the catalog" do
+    ticks = Designer::WidgetProperty.integer("ticks", 8, minimum: 1, maximum: 24)
+    ticks.parse("9").as_i.should eq(9)
+    %w[1.5 0 25 bogus].each { |text| expect_raises(ArgumentError, /ticks/) { ticks.parse(text) } }
+    expect_raises(ArgumentError) { Designer::WidgetProperty.number("ratio", 2, maximum: 1) }
+    expect_raises(ArgumentError) { Designer::WidgetProperty.choice("face", "side", %w[left right]) }
+    expect_raises(ArgumentError) { Designer::WidgetProperty.boolean("style", true) }
+    expect_raises(ArgumentError) do
+      Designer::Catalog.register("test_not_added", properties: [ticks, ticks]) { |_, _| DUI::Widgets.panel }
+    end
+    Designer::VALID_TYPES.should_not contain("test_not_added")
+    Designer::Catalog::ENTRIES.has_key?("test_not_added").should be_false
+    Designer::Catalog.register("test_tick_meter", properties: [ticks]) { |_, _| DUI::Widgets.panel }
+    ["null", "0", "1.5", "25", "true", %("5")].each do |bad|
+      expect_raises(ArgumentError, /dial.*ticks/) do
+        Designer::NodeSpec.from_any(JSON.parse(%({"type":"test_tick_meter","id":"dial","ticks":#{bad}})))
+      end
+    end
+  end
+
   it "mounts a project control with declared fields" do
     Designer::Catalog.register("test_dial", ["ticks"]) do |spec, ctx|
       DUI::Widgets.slider(spec.number("ticks"), maximum: 12_f32, style: spec.style.to_ui_style(ctx.theme))
