@@ -321,7 +321,7 @@ module Garnet::UI
         Border.new(width, resolve_color(value["color"].as_s, theme))
       end
 
-      private def resolve_color(spec : String, theme : Theme) : Garnet::Color
+      def resolve_color(spec : String, theme : Theme) : Garnet::Color
         if spec.starts_with?('#')
           return Text::RichText.parse_hex_color(spec) || raise ArgumentError.new("Invalid color '#{spec}'")
         end
@@ -503,6 +503,7 @@ module Garnet::UI
         entity << Navigation.new(ScreenStack.new(spec, children, nodes)) if spec.type == "stack"
         # State paint must observe this frame's selection and enabled values.
         ctx.model.wire(entity, spec, ctx, commands_checked: !!@model_name)
+        bind_warning(entity, spec, ctx.theme) if spec.attributes.has_key?("warning_below_percent")
         decorate(entity, spec, ctx, scope)
         if clip = spec.motion
           flag = spec.attributes["bind_motion"]?.try { |key| ctx.model.flags[key.as_s]? }
@@ -567,6 +568,17 @@ module Garnet::UI
         end
         attach_drop(entity, spec, ctx) if spec.attributes["drop_collection"]?
         entity
+      end
+
+      # Read the same normalized fraction as the fill after the value binding runs.
+      private def bind_warning(entity, spec, theme)
+        limit = spec.number("warning_below_percent") / 100_f32
+        color = spec.attributes["warning_color"]?.try(&.as_s) || "destructive"
+        warning = Foreground.new(spec.style.resolve_color(color, theme))
+        normal = entity[Foreground]? || Foreground.new(:primary)
+        UI.bind(entity, Bind.apply(-> { entity[Amount].value < limit }) do |node, low|
+          node << (low ? warning : normal)
+        end)
       end
 
       private def build_progress(spec : NodeSpec, ctx : MountContext) : Entity

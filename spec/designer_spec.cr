@@ -293,6 +293,72 @@ describe Designer::ScreenStack do
 end
 
 describe "HUD bindings" do
+  it "keeps the example health gauge in sync with its slider" do
+    ctx = design_context
+    hp = 70_f32
+    ctx.model.numbers["hp"] = DUI::ProcTarget(Float32).new(revision: -> { nil.as(UInt64?) }, read: -> { hp }, write: ->(v : Float32) { hp = v; nil })
+    doc = Designer::Document.from_json(File.read(File.join(__DIR__, "../examples/health.ui.json")))
+    node, _ = doc.instantiate(ctx)
+    driver = DUI::TestDriver.new(node, 960_f32, 540_f32)
+    slider = driver.frame.accessibility.find!(&.test_id.==("health-input")).bounds
+    driver.pointer_click(slider.x + slider.width * 0.15_f32, slider.y + slider.height / 2)
+    frame = driver.refresh
+    hp.should be < 25
+    frame.elements.find!(&.[1].==("reading"))[0][DUI::Caption].label.text.should eq("HP #{hp.to_i} / 100")
+    bar = frame.elements.find!(&.[1].==("health"))[0]
+    bar[DUI::Amount].value.should be_close(hp / 100, 0.001)
+    bar[DUI::Foreground].color.should eq(ctx.theme.color(:destructive))
+  ensure
+    driver.try(&.root.close)
+  end
+
+  it "updates the caption, fill and warning color from one health reading" do
+    ctx = design_context
+    hp, maximum = 25_f32, 100_f32
+    ctx.model.numbers["hp"] = DUI::ComputedTarget(Float32).new { hp }
+    ctx.model.numbers["max"] = DUI::ComputedTarget(Float32).new { maximum }
+    tree = design_doc({id: "hud", type: "column", children: [
+      {id: "text", type: "label", bind: "hp", format: "HP {:.0f}"},
+      {id: "bar", type: "progress", bind: "hp", bind_divisor: "max", warning_below_percent: 25,
+       warning_color: "#ff0000", style: {height: 12, foreground: "#00ff00"}},
+    ]})
+    node, _ = tree.instantiate(ctx)
+    driver = DUI::TestDriver.new(node, 240_f32, 72_f32)
+    label, bar = node.children
+    bar[DUI::Foreground].color.should eq(Garnet::Color.hex(0x00ff00))
+    hp = 20_f32
+    driver.refresh
+    label[DUI::Caption].label.text.should eq("HP 20")
+    bar[DUI::Amount].value.should eq(0.2_f32)
+    bar[DUI::Foreground].color.should eq(Garnet::Color.hex(0xff0000))
+    maximum = 40_f32
+    driver.refresh
+    bar[DUI::Amount].value.should eq(0.5_f32)
+    bar[DUI::Foreground].color.should eq(Garnet::Color.hex(0x00ff00))
+  ensure
+    driver.try(&.root.close)
+  end
+
+  it "uses the theme for static progress warnings and rejects invalid authoring" do
+    ctx = design_context
+    bar, _ = design_doc({id: "fuel", type: "progress", value: 0.1, warning_below_percent: 30}).instantiate(ctx)
+    driver = DUI::TestDriver.new(bar, 240_f32, 20_f32)
+    bar[DUI::Foreground].color.should eq(ctx.theme.color(:destructive))
+    bar << DUI::Amount.new(0.3_f32)
+    driver.refresh
+    bar[DUI::Foreground].color.should eq(:primary)
+    [-1, 101].each do |limit|
+      expect_raises(ArgumentError, /warning_below_percent/) do
+        design_doc({id: "fuel", type: "progress", warning_below_percent: limit})
+      end
+    end
+    expect_raises(ArgumentError, /warning_color/) do
+      design_doc({id: "fuel", type: "progress", warning_color: "bogus"})
+    end
+  ensure
+    driver.try(&.root.close)
+  end
+
   it "tracks changing maxima and selected highlights without replacing controls" do
     ctx = design_context
     maximum = 200_f32

@@ -20,7 +20,7 @@ module Garnet::UI::Declarative
       "rich_text"   => WidgetDefinition.new("Content", %w[markup locale_key bind]),
       "image"       => WidgetDefinition.new("Content", %w[source slice mask bind]),
       "shape"       => WidgetDefinition.new("Content", %w[shape gradient_end]),
-      "progress"    => WidgetDefinition.new("Content", RANGE + %w[divisor bind_divisor]),
+      "progress"    => WidgetDefinition.new("Content", RANGE + %w[divisor bind_divisor warning_below_percent warning_color]),
       "button"      => WidgetDefinition.new("Controls", TEXT + %w[action navigate format bind_selected drop_collection]),
       "checkbox"    => WidgetDefinition.new("Controls", %w[text locale_key checked bind]),
       "switch"      => WidgetDefinition.new("Controls", %w[text locale_key checked bind]),
@@ -143,9 +143,28 @@ module Garnet::UI::Declarative
       if @type == "slider"
         raise ArgumentError.new("Invalid slider range for #{@id}") unless number("minimum") < number("maximum", 1_f32) && number("step") >= 0
       end
+      validate_warning
       validate_content
       check_inputs
       raise ArgumentError.new("A stack needs a page") if @type == "stack" && @children.empty?
+    end
+
+    private def validate_warning
+      return unless @attributes.has_key?("warning_below_percent") || @attributes.has_key?("warning_color")
+      raise ArgumentError.new("Only progress bars support warnings on #{@id}") unless @type == "progress"
+      if limit = @attributes["warning_below_percent"]?
+        value = limit.raw
+        unless value.is_a?(Int64 | Float64) && value.in?(0..100)
+          raise ArgumentError.new("Expected warning_below_percent in 0..100 on #{@id}")
+        end
+      end
+      validate_warning_color(@attributes["warning_color"]) if @attributes.has_key?("warning_color")
+    end
+
+    private def validate_warning_color(color)
+      @style.resolve_color(color.as_s? || "", Theme.dark)
+    rescue error : ArgumentError
+      raise ArgumentError.new("Invalid warning_color on #{@id} (#{error.message})")
     end
 
     private def resolve_properties(properties)
