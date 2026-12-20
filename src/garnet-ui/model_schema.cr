@@ -68,7 +68,7 @@ module Garnet::UI::Declarative
 
     # Inspector suggestions and validation use the same property types.
     def self.kinds_for(kind, key)
-      return ["boolean"] if key.in?("bind_selected", "bind_enabled", "bind_visible")
+      return ["boolean"] if key.in?("bind_motion", "bind_selected", "bind_enabled", "bind_visible")
       return ["number"] if key == "bind_divisor"
       return ["text"] if key == "bind_filter"
       return ["collection"] if key == "drop_collection"
@@ -109,7 +109,7 @@ module Garnet::UI::Declarative
       fields = Catalog.lookup(node.type).fields
       node.attributes.each_key do |key|
         next unless key.starts_with?("bind_") || key.in?("bind", "action")
-        if !key.in?("bind_visible", "bind_enabled") && !fields.includes?(key)
+        if !key.in?("bind_motion", "bind_visible", "bind_enabled") && !fields.includes?(key)
           issues << {node.id, "Unsupported #{key} on #{node.type}"}
         elsif key == "bind_divisor" && !node.bind
           issues << {node.id, "A bound maximum also needs a bound value"}
@@ -118,7 +118,7 @@ module Garnet::UI::Declarative
     end
 
     private def inspect_fields(node, issues, context, row)
-      %w[bind bind_visible bind_enabled bind_selected bind_divisor bind_filter drop_collection].each do |key|
+      %w[bind bind_motion bind_visible bind_enabled bind_selected bind_divisor bind_filter drop_collection].each do |key|
         path = key == "bind" ? node.bind : node.attributes[key]?.try(&.as_s)
         next unless path
         expected = ModelSchema.kinds_for(node.type, key)

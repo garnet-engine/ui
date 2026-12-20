@@ -401,6 +401,7 @@ module Garnet::UI
       getter value : Float32?
       getter style : StyleSpec
       getter children : Array(NodeSpec)
+      getter motion : MotionClip?
       getter attributes : Hash(String, JSON::Any)
 
       def initialize(@id : String, @type : String, @test_id : String? = nil,
@@ -409,6 +410,10 @@ module Garnet::UI
                      @style : StyleSpec = StyleSpec.new,
                      @children : Array(NodeSpec) = [] of NodeSpec, @attributes = {} of String => JSON::Any)
         validate_fields
+        @motion = @attributes["motion"]?.try { |data| MotionClip.new(data) }
+        if (@motion.try(&.trigger) == "flag") != !!@attributes["bind_motion"]?.try(&.as_s.presence)
+          raise ArgumentError.new("A flag motion needs bind_motion on #{@id}, other triggers must omit it")
+        end
       end
 
       def self.from_any(any : JSON::Any) : self
@@ -485,6 +490,11 @@ module Garnet::UI
         # State paint must observe this frame's selection and enabled values.
         ctx.model.wire(entity, spec, ctx)
         decorate(entity, spec, ctx, scope)
+        if clip = spec.motion
+          flag = spec.attributes["bind_motion"]?.try { |key| ctx.model.flags[key.as_s]? }
+          raise ArgumentError.new("Missing motion target on #{spec.id}") if clip.trigger == "flag" && !flag
+          entity << Motion.new(MotionPlayer.new(clip, ctx.reduced_motion?, flag))
+        end
         pending << {entity, spec} if spec.type == "select" || spec.attributes.has_key?("tooltip")
         entity
       end

@@ -301,6 +301,7 @@ module Garnet::UI
     getter attention = Attention.new
     # The frame laid out most recently.
     getter frame : Frame?
+    @animating = false
     @fading = false
     @owned = Set(Interaction).new
     @owned_scratch = Set(Interaction).new
@@ -340,7 +341,7 @@ module Garnet::UI
 
     # Reports whether retained scopes found in the last layout or advance have clock work.
     def needs_frame? : Bool
-      @scopes.any?(&.needs_frame?) || @fading
+      @scopes.any?(&.needs_frame?) || @fading || @animating
     end
 
     # Advances retained scopes by a nonnegative *delta* and closes removed scopes.
@@ -362,6 +363,7 @@ module Garnet::UI
         until pending.empty?
           node = pending.pop
           next if node.dead? || !seen.add?(node)
+          node[Motion]?.try(&.player.advance(node, delta))
           node[Retained]?.try { |retained| scopes << retained.scope }
           node.children.reverse_each { |child| pending << child }
         end
@@ -522,6 +524,7 @@ module Garnet::UI
       modal = nil.as(Entity?)
       path_stack = @path_stack
       path_stack.clear
+      @animating = false
       publish = uninitialized Proc(Entity, Region?, Garnet::Math::Mat4, Array(Region), Bool, Bool, Float32, Nil)
       publish = ->(entity : Entity, parent_region : Region?, parent : Garnet::Math::Mat4, clips : Array(Region), visible : Bool, enabled : Bool, parent_scroll : Float32) do
         style = entity[Style]
@@ -531,6 +534,13 @@ module Garnet::UI
         check_outputs(entity)
         published = entity[Published]?
         entity << Box.new(box) unless entity[Box]?.try(&.rect) == box
+        if motion = entity[Motion]?.try(&.player)
+          motion.observe(entity, visible)
+          if visible
+            motion.transform(entity, box)
+            @animating ||= motion.playing?
+          end
+        end
         placement = Scene::Components::Placement.new(box.x, box.y - parent_scroll)
         if !visible
           hidden_unchanged = published && published.placement == placement && !published.visible && published.drawing.same?(EMPTY_DRAWING)

@@ -832,6 +832,41 @@ controls. The [designer specs](spec/designer_spec.cr) exercise each control.
   theme dependencies. Use `role`, `accessible_name`, `tooltip` and `test_id`
   to expose controls to players and automation.
 
+### Widget motion
+
+A node's optional `motion` plays curves on the UI root's clock. This example
+slides a panel into place and fades it in. Key times are seconds.
+
+```json
+{
+  "id": "settings", "type": "panel",
+  "motion": {
+    "trigger": "enter",
+    "tracks": {
+      "y": [{"time": 0, "value": 16}, {"time": 0.24, "value": 0}],
+      "opacity": [{"time": 0, "value": 0}, {"time": 0.18, "value": 1}]
+    }
+  }
+}
+```
+
+- `x` and `y` offset the layout position. `rotation` is clockwise in
+  degrees. `scale_x` and `scale_y` scale around the center. Hit testing
+  and accessible bounds follow the transform. Siblings keep their layout.
+  `opacity` composites the entire subtree as one layer. Motion uses the
+  generated affine component and the layer component for opacity.
+- Tracks use `Animation::CurveKey`, including constant, linear and weighted
+  Bezier interpolation. Short tracks hold their last key. Use at least one
+  key after zero. Times must be unique per track and between 0 and 3600.
+- `enter` restarts when a page is shown. On interactive controls, `hover`,
+  `focus` and `press` reverse from the current time when the state ends.
+  `selected` follows Checked. Use `flag` with a node-level `bind_motion`
+  naming a boolean model field. Reduced motion snaps to the target.
+- For `manual`, call `node[Garnet::UI::Motion].player.play`, optionally
+  with `reverse: true`. Use `seek(seconds)` to pause at an exact time and
+  `resume_trigger` to return control to the authored trigger. Call
+  `root.advance(delta)` before layout in a custom host.
+
 ### Virtual collections
 
 Use a `collection` for records with stable IDs. Its children form one cell.

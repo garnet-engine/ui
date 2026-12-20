@@ -603,3 +603,102 @@ describe "Collection controls" do
     end
   end
 end
+
+describe DUI::MotionClip do
+  it "moves the button hit region, reverses in place and stops requesting frames" do
+    doc = design_doc({id: "root", type: "panel", children: [
+      {id: "play", type: "button", test_id: "play", text: "Start", style: {width: 80, height: 40},
+       motion: {tracks: {x: [{time: 0, value: 120, interpolation: "linear"}, {time: 1, value: 0}], opacity: [{time: 0, value: 0}, {time: 1, value: 1}]}}},
+    ]})
+    root, _ = doc.instantiate(design_context)
+    driver = DUI::TestDriver.new(root, 300_f32, 100_f32)
+    play = root.children.first
+    player = play[DUI::Motion].player
+    driver.root.needs_frame?.should be_true
+    driver.click(test_id: "play")
+    driver.frame.accessibility.find!(&.test_id.==("play")).bounds.x.should eq(120)
+    driver.tick(500.milliseconds)
+    driver.frame.accessibility.find!(&.test_id.==("play")).bounds.x.should be_close(60, 0.01)
+    player.opacity.should be_close(0.5, 0.01)
+    play[Garnet::Graphics::Components::Layer].opacity.should be_close(0.5, 0.01)
+    player.play(reverse: true)
+    driver.tick(250.milliseconds)
+    driver.frame.accessibility.find!(&.test_id.==("play")).bounds.x.should be_close(90, 0.01)
+    player.play
+    driver.tick(1.second)
+    driver.frame.accessibility.find!(&.test_id.==("play")).bounds.x.should eq(0)
+    driver.root.needs_frame?.should be_false
+  ensure
+    driver.try(&.close)
+  end
+end
+
+describe "Widget motion triggers" do
+  it "reverses from the live value on a bound flag, including reduced motion" do
+    motion = {trigger: "flag", tracks: {scale_x: [{time: 0, value: 1}, {time: 1, value: 0.5}]}}
+    doc = design_doc({id: "target", type: "button", bind_motion: "busy", motion: motion, test_id: "target"})
+    active = false
+    ctx = design_context
+    ctx.model.flags["busy"] = DUI::ComputedTarget(Bool).new { active }
+    node, _ = doc.instantiate(ctx)
+    driver = DUI::TestDriver.new(node, 200_f32, 50_f32)
+    player = node[DUI::Motion].player
+    driver.root.needs_frame?.should be_false
+    active = true
+    driver.tick(500.milliseconds)
+    bounds = driver.frame.accessibility.first.bounds
+    bounds.width.should be_close(150, 0.01)
+    bounds.x.should be_close(25, 0.01)
+    active = false
+    driver.tick(100.milliseconds)
+    player.time.should be_close(0.4, 0.001)
+    active = true
+    reduced = Designer::MountContext.new(ctx.fonts, model: ctx.model, reduced_motion: true)
+    other, _ = doc.instantiate(reduced)
+    quiet = DUI::TestDriver.new(other, 200_f32, 50_f32)
+    quiet.frame.accessibility.first.bounds.width.should eq(100)
+    quiet.root.needs_frame?.should be_false
+  ensure
+    driver.try(&.close)
+    quiet.try(&.close)
+  end
+
+  it "replays an entrance when returning to a mounted page" do
+    motion = {tracks: {y: [{time: 0, value: 20}, {time: 0.3, value: 0}]}}
+    doc = design_doc({id: "pages", type: "stack", children: [
+      {id: "one", type: "panel", motion: motion}, {id: "two", type: "panel", motion: motion},
+    ]})
+    node, _ = doc.instantiate(design_context)
+    driver = DUI::TestDriver.new(node, 200_f32, 100_f32)
+    driver.tick(1.second)
+    one, two = node.children.map(&.[DUI::Motion].player)
+    one.time.should eq(0.3)
+    two.time.should eq(0.0)
+    node[Designer::Navigation].stack.push("two")
+    driver.refresh
+    driver.tick(100.milliseconds)
+    two.time.should be_close(0.1, 0.001)
+    node[Designer::Navigation].stack.back
+    driver.refresh
+    one.time.should eq(0.0)
+    driver.root.needs_frame?.should be_true
+  ensure
+    driver.try(&.close)
+  end
+
+  it "rejects invalid properties, key values, times and model types" do
+    expect_raises(ArgumentError, /Unknown motion property/) do
+      design_doc({id: "box", type: "panel", motion: {tracks: {wrong: [{time: 1, value: 1}]}}})
+    end
+    expect_raises(ArgumentError, /opacity/) do
+      design_doc({id: "box", type: "panel", motion: {tracks: {opacity: [{time: 1, value: 2}]}}})
+    end
+    expect_raises(ArgumentError, /strictly increasing/) do
+      design_doc({id: "box", type: "panel", motion: {tracks: {x: [{time: 1, value: 1}, {time: 1, value: 2}]}}})
+    end
+    Designer::ModelSchema.register("spec.motion", {"busy" => "number"})
+    root = {id: "box", type: "panel", bind_motion: "busy", motion: {trigger: "flag", tracks: {x: [{time: 1, value: 1}]}}}
+    doc = Designer::Document.from_json({schema: Designer::SCHEMA, model: "spec.motion", root: root}.to_json)
+    doc.binding_issues.first[1].should contain("boolean")
+  end
+end
