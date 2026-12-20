@@ -1,7 +1,10 @@
+require "./widget_property"
+
 module Garnet::UI::Declarative
   # One description for the palette, inspector, document validator and builder.
   record WidgetDefinition, group : String, fields : Array(String), container : Bool = false,
-    builder : Proc(NodeSpec, MountContext, Entity)? = nil
+    builder : Proc(NodeSpec, MountContext, Entity)? = nil,
+    properties : Array(WidgetProperty) = [] of WidgetProperty
 
   class Catalog
     TEXT    = %w[text locale_key bind]
@@ -37,9 +40,12 @@ module Garnet::UI::Declarative
       background foreground visible clip enabled opacity border_left border_right border_top border_bottom]
 
     # Register project controls once at startup in both the game and Workshop.
-    def self.register(kind : String, fields : Array(String), *, container = false, &builder : NodeSpec, MountContext -> Entity) : Nil
+    def self.register(kind : String, fields = [] of String, *, container = false,
+                      properties = [] of WidgetProperty, &builder : NodeSpec, MountContext -> Entity) : Nil
       raise ArgumentError.new("Invalid or duplicate widget type #{kind}") if kind.blank? || ENTRIES.has_key?(kind)
-      ENTRIES[kind] = WidgetDefinition.new("Project", fields.dup, container, builder)
+      names = fields + properties.map(&.key)
+      raise ArgumentError.new("Duplicate fields on #{kind}") unless names.uniq.size == names.size
+      ENTRIES[kind] = WidgetDefinition.new("Project", names, container, builder, properties.dup)
       VALID_TYPES << kind
     end
 
@@ -121,6 +127,7 @@ module Garnet::UI::Declarative
 
     def validate_fields
       definition = Catalog.lookup(@type)
+      resolve_properties(definition.properties)
       if !definition.container && !@children.empty?
         raise ArgumentError.new("#{@id} cannot contain children")
       end
@@ -139,6 +146,18 @@ module Garnet::UI::Declarative
       validate_content
       check_inputs
       raise ArgumentError.new("A stack needs a page") if @type == "stack" && @children.empty?
+    end
+
+    private def resolve_properties(properties)
+      return if properties.empty?
+      @attributes = @attributes.dup
+      properties.each do |property|
+        if value = @attributes[property.key]?
+          property.validate(value, @id)
+        else
+          @attributes[property.key] = property.default
+        end
+      end
     end
 
     private def check_collection
