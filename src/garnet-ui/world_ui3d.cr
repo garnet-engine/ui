@@ -16,7 +16,9 @@ module Garnet::UI
     struct Component < Garnet::Component
       getter panel : WorldUI3D
 
-      def initialize(@panel : WorldUI3D)
+      getter? interactive : Bool
+
+      def initialize(@panel : WorldUI3D, *, @interactive = true)
       end
     end
 
@@ -36,8 +38,8 @@ module Garnet::UI
                    @position : Garnet::Math::Vec3 = Garnet::Math::Vec3.zero,
                    @rotation : Garnet::Math::Quaternion = Garnet::Math::Quaternion.identity,
                    theme : Theme = Theme.dark, @double_sided : Bool = false)
-      raise ArgumentError.new("WorldUI3D pixel dimensions must be positive") unless @pixel_width > 0 && @pixel_height > 0
-      raise ArgumentError.new("WorldUI3D world dimensions must be positive") unless @world_width > 0 && @world_height > 0
+      raise ArgumentError.new("WorldUI3D pixel dimensions must be positive") unless {@pixel_width, @pixel_height}.all? { |size| size.finite? && size > 0 }
+      raise ArgumentError.new("WorldUI3D world dimensions must be positive") unless {@world_width, @world_height}.all? { |size| size.finite? && size > 0 }
       @root = Root.new(entity, theme)
       @router = Router.new
     end
@@ -56,6 +58,7 @@ module Garnet::UI
     def close : Nil
       @router.close
       @root.close
+      @frame = nil
     end
 
     # Intersects a 3D world-space ray `(origin, direction)` with the quad's
@@ -83,10 +86,13 @@ module Garnet::UI
 
       u = (hit_x + half_w) / @world_width
       v = (half_h - hit_y) / @world_height
-      ui_x = (u * @pixel_width).clamp(0_f32, @pixel_width - 0.001_f32)
-      ui_y = (v * @pixel_height).clamp(0_f32, @pixel_height - 0.001_f32)
-      world_pt = origin + dir * t
-      WorldUIHit.new(t, ui_x, ui_y, u, v, world_pt)
+      hit_at(u, v, origin + dir * t, t)
+    end
+
+    private def hit_at(u, v, world_pt, distance)
+      ui_x = (u * @pixel_width).clamp(0_f32, @pixel_width.prev_float)
+      ui_y = (v * @pixel_height).clamp(0_f32, @pixel_height.prev_float)
+      WorldUIHit.new(distance, ui_x, ui_y, u, v, world_pt)
     end
 
     # Moves the UI pointer using a 3D world ray. Returns the hit if inside the quad.

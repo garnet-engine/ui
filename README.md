@@ -1065,3 +1065,47 @@ the visible caption is empty. The full text remains available to accessibility.
 The ellipsis carries no link. Call `label.truncated?(width)` to check whether
 the visible caption was shortened. In code, use `UI::Typography` and
 `Label#with_text` to keep the same settings when captions change.
+
+### Mount a UI Builder screen on a scene entity
+
+Register the extractor once in a world and mount a separate panel for each
+sign. The target controls UI resolution. The world width controls physical
+size, with height derived from the target aspect ratio unless supplied.
+
+```crystal
+registration = Garnet::UI::WorldUI3D.register(world)
+panel = Garnet::UI::WorldUI3D.mount(document, context,
+  Garnet::Graphics::RenderTarget.new(512, 256), world_width: 2_f32)
+sign << Garnet::UI::WorldUI3D::Component.new(panel)
+pointer = Garnet::UI::WorldUI3D::PointerRouter.new
+draws = [] of Tuple(Garnet::Entity, Garnet::Graphics::Draw3D)
+```
+
+The scene applies parent transforms and billboard orientation. Attach
+`Garnet::Scene::Components::Billboard3D.new` for a camera-facing nameplate.
+Use `Component.new(panel, interactive: false)` for a decorative overlay
+that lets the pointer reach other objects. The panel faces local +Z by
+default. A two-sided sign uses the same UV coordinates on both sides.
+
+Advance the panel and lay it out after model or input changes, before
+extracting the scene. Keep the projection and visible draws together for
+pointer events on that displayed frame. Use the image rectangle inside
+any letterboxing.
+
+```crystal
+panel.advance(delta)
+panel.layout
+draws.clear
+frame = scene.draw_3d(canvas, root, camera, target, rect) do |owner, draw|
+  draws << {owner, draw}
+end
+view = Garnet::Graphics::ViewportProjection.new(rect, frame)
+```
+
+Forward window coordinates to `pointer.move(view, draws, x, y)`,
+`pointer.down(view, draws, x, y)` and `pointer.up(view, draws, x, y)`.
+A hit returns the owning entity, panel and local coordinates. Losing the
+panel cancels its press. Call `pointer.blur` on window focus loss. Picking
+uses mesh triangles, including the full panel rectangle and transparent
+texels. Use the same set of occluding meshes as scene picking. Close each
+panel when removed, then close the registration when the world shuts down.
