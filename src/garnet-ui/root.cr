@@ -1,3 +1,5 @@
+require "./layout_trace"
+
 module Garnet::UI
   record AccessibilityNode, entity : Entity, role : Role, label : String?, value : String?, bounds : Layout::Rect, enabled : Bool, focused : Bool,
     test_id : String? = nil
@@ -384,13 +386,15 @@ module Garnet::UI
     # Before a node's children are read, its `Bind`ings sync, its `Shown` and
     # `LabelText` are applied, its `Show` and `ListOf` reconcile and its
     # `BeforeLayout` callback runs.
-    def layout(width : Float32, height : Float32, *, pixel_scale = 0_f32, writing_direction : Layout::WritingDirection = Layout::WritingDirection::LTR) : Frame
+    def layout(width : Float32, height : Float32, *, pixel_scale = 0_f32, writing_direction : Layout::WritingDirection = Layout::WritingDirection::LTR, trace : LayoutTrace? = nil) : Frame
       raise ClosedError.new("UI root is closed") if @closed
+      trace.try(&.reset)
       active = @active_scratch
       active.clear
       @layout_tree.begin_sync
       sync_node = uninitialized Proc(Entity, Int32, Bool, Bool, Layout::WritingDirection, Tuple(Float32, Float32))
       sync_node = ->(entity : Entity, depth : Int32, parent_vertical : Bool, displayed : Bool, inherited : Layout::WritingDirection) : Tuple(Float32, Float32) do
+        sync_start = trace.try(&.start)
         if depth > 64 || active.size >= 10_000
           raise ArgumentError.new("UI depth/node limit exceeded (depth=#{depth}, nodes=#{active.size})")
         end
@@ -510,11 +514,14 @@ module Garnet::UI
           end
         end
         @layout_tree.sync(entity, effective_layout, live_children, measure, measure_key, keep_measure: keep_measure)
+        trace.try(&.synced(entity, sync_start)) if sync_start
         {my_min_w, my_min_h}
       end
       sync_node.call(entity, 0, true, true, writing_direction)
       @layout_tree.prune(active)
+      solve_start = Time.instant if trace
       raw_boxes = @layout_tree.calculate_view(entity, width, height, pixel_scale: pixel_scale, writing_direction: writing_direction)
+      trace.try(&.solved(solve_start)) if solve_start
       boxes, hidden_overlays = place_overlays(raw_boxes, width, height, writing_direction)
       entries = Array(Region).new(@last_entries_size)
       accessibility = Array(AccessibilityNode).new(@last_accessibility_size)
@@ -641,6 +648,8 @@ module Garnet::UI
           icon = entity[Icon]?
           foreground = entity[Foreground]?.try(&.color)
           cacheable = backdrop.nil? && paint.nil?
+          paint_start = Time.instant if trace
+          reused = false
           picture = if cacheable
                       selected_state = if sel = selected
                                          checked = sel.checked?(entity)
@@ -665,6 +674,7 @@ module Garnet::UI
                         field_hash,
                       )
                       if (cached_pic = @pictures[entity]?) && cached_pic[0] == pic_key
+                        reused = true
                         cached_pic[1]
                       else
                         recorded = if decoration.nil? && style.background.nil? && art.nil? && rich.nil? && label.nil? && icon.nil? &&
@@ -756,6 +766,16 @@ module Garnet::UI
                         end
                       end
                     end
+          if trace && paint_start
+            status = if picture.same?(EMPTY_DRAWING)
+                       LayoutTrace::Picture::Empty
+                     elsif reused
+                       LayoutTrace::Picture::Cached
+                     else
+                       LayoutTrace::Picture::Recorded
+                     end
+            trace.painted(entity, paint_start, status)
+          end
           unless published && published.drawing.same?(picture)
             entity << Graphics::Components::Picture.new(picture)
           end
