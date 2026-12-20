@@ -5,6 +5,7 @@ module Garnet::UI::Declarative
     getter numbers = {} of String => Target(Float32)
     getter flags = {} of String => Target(Bool)
     getter choices = {} of String => Target(Int32?)
+    getter collections = {} of String => Collection
     getter lists = {} of String => Target(Array(String))
     getter commands = Set(String).new
 
@@ -20,6 +21,7 @@ module Garnet::UI::Declarative
         UI.bind(node, Bind.apply(-> { target.read }) { |entity, value| entity << entity[Style].with_enabled(value) })
       end
       condition(spec, "bind_selected") { |target| UI.bind(node, Bind.compute(Checked) { target.read }) }
+      return if spec.type == "collection"
       return unless key = spec.bind
       link(node, spec, key, ctx)
     end
@@ -43,12 +45,17 @@ module Garnet::UI::Declarative
         return if ctx.values.has_key?(key)
         if (value = numbers[key]?) && spec.type != "rich_text"
           pattern = spec.attributes["format"]?.try(&.as_s) || "{}"
-          return UI.bind(node, Bind.text { pattern.gsub("{}", value.read.to_s) })
+          return UI.bind(node, Bind.text { format_number(pattern, value.read) })
         end
       elsif binding = control(spec, key, ctx)
         return UI.bind(node, binding)
       end
       raise ArgumentError.new("Missing or incompatible binding '#{key}' on #{spec.id}") if @strict
+    end
+
+    private def format_number(pattern, number)
+      return pattern.gsub("{}", number.to_s) unless pattern.includes?("{:.0f}")
+      pattern.gsub("{:.0f}", "%.0f" % number)
     end
 
     private def progress(spec, number)

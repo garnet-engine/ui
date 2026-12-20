@@ -3,6 +3,8 @@ require "./widget_templates"
 require "./widget_catalog"
 require "./widget_mount"
 require "./model_schema"
+require "./collection"
+require "./collection_mount"
 
 module Garnet::UI
   # Versioned `.theme.json` (`garnet-theme-v1`) design-token document.
@@ -139,6 +141,7 @@ module Garnet::UI
       getter messages : Garnet::Localization::Messages?
       getter locale : String
       getter on_action : Proc(String, Nil)?
+      getter on_item : Proc(String, String, Nil)?
       getter textures : Hash(String, Graphics::TextureRegion)
       getter model : Model
       getter? reduced_motion : Bool
@@ -150,7 +153,7 @@ module Garnet::UI
                      @locale : String = "en",
                      @on_action : Proc(String, Nil)? = nil,
                      @model = Model.new, @textures = {} of String => Graphics::TextureRegion,
-                     @reduced_motion = false)
+                     @reduced_motion = false, @on_item : Proc(String, String, Nil)? = nil)
         @fonts = fonts.is_a?(Text::RichFontSet) ? fonts : Text::RichFontSet.new(fonts)
       end
 
@@ -468,8 +471,13 @@ module Garnet::UI
       end
 
       private def build_node(spec : NodeSpec, ctx : MountContext, scope : Scope, pending : Array(Tuple(Entity, NodeSpec)), nodes : Hash(String, Entity)) : Entity
-        children = spec.children.map { |child| build_node(child, ctx, scope, pending, nodes) }
-        entity = create_widget(spec, ctx, children)
+        children = [] of Entity
+        if spec.type == "collection"
+          entity = build_collection(spec, ctx, scope)
+        else
+          children = spec.children.map { |child| build_node(child, ctx, scope, pending, nodes) }
+          entity = create_widget(spec, ctx, children)
+        end
         entity << Garnet::Name.new(spec.id)
         children.each { |child| entity << child } unless spec.type == "tabs"
         nodes[spec.id] = entity
@@ -535,6 +543,7 @@ module Garnet::UI
         if (action = spec.action) && (handler = ctx.on_action)
           entity[Interactive].state.on(EventKind::Click) { |_| handler.call(action) }
         end
+        attach_drop(entity, spec, ctx) if spec.attributes["drop_collection"]?
         entity
       end
 

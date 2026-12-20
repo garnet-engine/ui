@@ -18,7 +18,7 @@ module Garnet::UI::Declarative
       "image"       => WidgetDefinition.new("Content", %w[source slice mask bind]),
       "shape"       => WidgetDefinition.new("Content", %w[shape gradient_end]),
       "progress"    => WidgetDefinition.new("Content", RANGE + %w[divisor bind_divisor]),
-      "button"      => WidgetDefinition.new("Controls", TEXT + %w[action navigate format bind_selected]),
+      "button"      => WidgetDefinition.new("Controls", TEXT + %w[action navigate format bind_selected drop_collection]),
       "checkbox"    => WidgetDefinition.new("Controls", %w[text locale_key checked bind]),
       "switch"      => WidgetDefinition.new("Controls", %w[text locale_key checked bind]),
       "slider"      => WidgetDefinition.new("Controls", RANGE + %w[minimum maximum step]),
@@ -26,6 +26,7 @@ module Garnet::UI::Declarative
       "radio_group" => WidgetDefinition.new("Controls", %w[options selected bind]),
       "select"      => WidgetDefinition.new("Controls", %w[options selected bind]),
       "tabs"        => WidgetDefinition.new("Controls", %w[options selected bind], true),
+      "collection"  => WidgetDefinition.new("Content", %w[bind action columns row_height bind_filter sort_by descending draggable empty_text loading_text error_text], true),
       "list"        => WidgetDefinition.new("Content", %w[items row_height bind action]),
     }
     STYLE_KEYS = %w[direction align justify width height min_width max_width min_height max_height basis
@@ -107,8 +108,29 @@ module Garnet::UI::Declarative
       raise ArgumentError.new("A stack needs a page") if @type == "stack" && @children.empty?
     end
 
+    private def check_collection
+      columns = number("columns", 1_f32)
+      raise ArgumentError.new("Use 1 to 16 columns") unless columns.in?(1_f32..16_f32) && columns == columns.floor
+      raise ArgumentError.new("Invalid row height") unless number("row_height", 44_f32).in?(1_f32..16384_f32)
+      %w[bind_filter sort_by empty_text loading_text error_text].each { |key| @attributes[key]?.try(&.as_s) }
+      %w[descending draggable].each { |key| @attributes[key]?.try(&.as_bool) }
+      @children.each(&.check_cell)
+    end
+
+    protected def check_cell : Nil
+      if @type == "select" || @attributes.has_key?("tooltip")
+        raise ArgumentError.new("Place popup controls outside recycled cells: #{@id}")
+      end
+      raise ArgumentError.new("Cannot nest a collection inside a cell: #{@id}") if @type == "collection"
+      if @bind.try(&.starts_with?("item.")) && @type.in?("text_field", "checkbox", "switch", "slider", "radio_group", "tabs")
+        raise ArgumentError.new("Item fields are read-only: #{@id}. Use a button command instead")
+      end
+      @children.each(&.check_cell)
+    end
+
     private def check_inputs
-      %w[bind_visible bind_enabled bind_selected bind_divisor tooltip accessible_name navigate format].each { |key| @attributes[key]?.try(&.as_s) }
+      check_collection if @type == "collection"
+      %w[bind_visible bind_enabled bind_selected bind_divisor drop_collection tooltip accessible_name navigate format].each { |key| @attributes[key]?.try(&.as_s) }
       %w[initial_focus modal checked multiline].each { |key| @attributes[key]?.try(&.as_bool) }
       if links = @attributes["focus"]?
         links.as_h.each do |direction, target|

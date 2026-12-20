@@ -428,3 +428,178 @@ describe "Named UI models" do
     Designer::ModelSchema.find("spec.invalid").should be_nil
   end
 end
+
+private def skill_catalog
+  Designer::CollectionSchema.new({"name" => "text", "power" => "number", "ready" => "boolean"})
+end
+
+private def inventory_rows
+  Array.new(1000) do |i|
+    Designer::Item.new("key-#{i}", {"name" => "Item #{i}", "power" => i.to_s, "ready" => "true"}, i < 2 ? 48_f32 : 28_f32)
+  end
+end
+
+describe Designer::Collection do
+  it "recycles a variable-height grid, preserves identity through filtering, and dispatches the live key" do
+    bag = skill_catalog.create(inventory_rows)
+    actions = [] of Tuple(String, String)
+    ctx = Designer::MountContext.new(design_context.fonts, on_item: ->(name : String, key : String) { actions << {name, key}; nil })
+    ctx.model.collections["bag"] = bag
+    query = ""
+    ctx.values["query"] = DUI::ComputedTarget(String).new { query }
+    root, _ = design_doc({id: "gear", type: "collection", bind: "bag", bind_filter: "query", columns: 2,
+                          action: "Equip", row_height: 28, style: {height: 120}, children: [
+                            {type: "label", id: "title", bind: "item.name"},
+                          ]}).instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 360_f32, 120_f32)
+    driver.refresh
+    list = root.children.first
+    list[DUI::LiveRows].slots.size.should be < 12
+    driver.click(test_id: "gear.key-1")
+    actions.last.should eq({"Equip", "key-1"})
+    driver.router.wheel(15_f32, 15_f32, 48_f32)
+    driver.refresh
+    driver.click(test_id: "gear.key-2")
+    bag.selected.should eq("key-2")
+    bag.replace(inventory_rows.reverse!)
+    query = "ITEM 999"
+    driver.refresh
+    bag.selected.should eq("key-2")
+    driver.click(test_id: "gear.key-999")
+    actions.last.should eq({"Equip", "key-999"})
+    query = "absent"
+    driver.refresh
+    driver.frame.find(label: "No items").size.should eq(1)
+    bag.state = :loading
+    driver.refresh
+    driver.frame.find(label: "Loading…").size.should eq(1)
+    bag.state = :error
+    driver.refresh
+    driver.frame.find(label: "Could not load items").size.should eq(1)
+    bag.state = :ready
+    query = ""
+    driver.refresh
+    driver.click(test_id: "gear.key-998")
+    actions.last.should eq({"Equip", "key-998"})
+    bag.replace([] of Designer::Item)
+    bag.selected.should be_nil
+  ensure
+    driver.try(&.root.close)
+  end
+
+  it "checks typed row bindings, rejects duplicate keys and keeps the last valid snapshot" do
+    catalog = skill_catalog
+    bag = catalog.create(inventory_rows)
+    expect_raises(ArgumentError, /Duplicate/) { bag.replace([bag.items.first, bag.items.first]) }
+    expect_raises(ArgumentError, /power/) { bag.replace([Designer::Item.new("bad", {"name" => "Pearl", "power" => "many", "ready" => "true"})]) }
+    bag.items.size.should eq(1000)
+    Designer::ModelSchema.register("spec.gear", {} of String => String, ["Equip"], collections: {"bag" => catalog})
+    data = JSON.parse(<<-JSON)
+      {"schema":"garnet-ui-v1","model":"spec.gear","root":{"id":"gear","type":"collection","bind":"bag","action":"Equip",
+        "children":[{"type":"label","id":"title","bind":"item.nmae"},{"type":"progress","id":"level","bind":"item.ready"}]}}
+      JSON
+    Designer::Document.from_any(data).binding_issues.map(&.[0]).sort!.should eq(%w[level title])
+  end
+end
+
+describe "Collection interaction" do
+  it "sorts numerically and drops a stable item ID onto an equipment button" do
+    rows = inventory_rows.first(12)
+    commands = [] of Tuple(String, String)
+    ctx = Designer::MountContext.new(design_context.fonts, on_item: ->(command : String, key : String) { commands << {command, key}; nil })
+    ctx.model.collections["skills"] = skill_catalog.create(rows)
+    root, _ = design_doc({type: "column", id: "root", children: [
+      {id: "skills", type: "collection", bind: "skills", draggable: true, sort_by: "power", descending: true, style: {height: 120}, children: [
+        {id: "name", type: "label", bind: "item.name"},
+        {id: "power", type: "label", bind: "item.power", format: "Power {}"},
+      ]},
+      {id: "target", type: "button", action: "Equip", drop_collection: "skills", text: "Equip", style: {height: 50}},
+    ]}).instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 300_f32, 200_f32)
+    frame = driver.refresh
+    frame.find(label: "Power 11.0").size.should eq(1)
+    frame.find(test_id: "skills.key-11").size.should eq(1)
+    driver.router.move(20_f32, 8_f32)
+    driver.router.down
+    driver.router.move(30_f32, 36_f32)
+    driver.router.move(30_f32, 140_f32)
+    driver.router.up
+    commands.should eq([{"Equip", "key-11"}])
+    ctx.model.collections["skills"].selected.should eq("key-11")
+  ensure
+    driver.try(&.root.close)
+  end
+end
+
+describe "Virtual grid navigation" do
+  it "follows the same column across recycled rows with keyboard and directional input" do
+    ctx = design_context
+    bag = skill_catalog.create(inventory_rows)
+    ctx.model.collections["skills"] = bag
+    root, _ = design_doc({id: "skills", type: "collection", columns: 2, bind: "skills", style: {height: 120}}).instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 320_f32, 120_f32)
+    driver.refresh
+    driver.router.focus_by_id("skills.key-1").should be_true
+    12.times { driver.key(:down) }
+    driver.router.focused_id.should eq("skills.key-25")
+    driver.key(:left)
+    driver.key(:enter)
+    bag.selected.should eq("key-24")
+    12.times { driver.key(:up) }
+    driver.router.focused_id.should eq("skills.key-0")
+  ensure
+    driver.try(&.root.close)
+  end
+end
+
+describe "Collection gesture identity" do
+  it "discards a pointer click when the pressed cell is recycled before release" do
+    ctx = design_context
+    bag = skill_catalog.create(inventory_rows)
+    ctx.model.collections["skills"] = bag
+    root, _ = design_doc({id: "skills", type: "collection", bind: "skills", style: {height: 120}}).instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 320_f32, 120_f32)
+    driver.router.move(15_f32, 15_f32)
+    driver.router.down
+    bag.replace(inventory_rows.reverse!)
+    driver.refresh
+    driver.router.up
+    bag.selected.should be_nil
+  ensure
+    driver.try(&.root.close)
+  end
+end
+
+describe "Collection controls" do
+  it "scopes child buttons and suppresses stale child clicks after row recycling" do
+    commands = [] of Tuple(String, String)
+    ctx = Designer::MountContext.new(design_context.fonts, on_item: ->(command : String, key : String) { commands << {command, key}; nil })
+    bag = skill_catalog.create(inventory_rows)
+    ctx.model.collections["skills"] = bag
+    root, _ = design_doc({id: "skills", type: "collection", bind: "skills", action: "Inspect", style: {height: 120}, children: [
+      {id: "button", test_id: "equip", type: "button", action: "Equip", text: "Equip", style: {height: 40}},
+    ]}).instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 320_f32, 120_f32)
+    driver.click(test_id: "skills.key-1.equip")
+    driver.router.move(15_f32, 15_f32)
+    driver.router.down
+    bag.replace(inventory_rows.reverse!)
+    driver.refresh
+    driver.router.up
+    commands.should eq([{"Equip", "key-1"}])
+    driver.router.focus_by_id("skills.key-999.button").should be_true
+    driver.key(:enter)
+    commands.last.should eq({"Equip", "key-999"})
+  ensure
+    driver.try(&.root.close)
+  end
+
+  it "reports unsupported popup controls and edits to read-only item fields at load" do
+    expect_raises(ArgumentError, /popup/) do
+      design_doc({id: "skills", type: "collection", bind: "skills", children: [{id: "tip", type: "button", tooltip: "Read"}]})
+    end
+    expect_raises(ArgumentError, /read-only/) do
+      design_doc({id: "skills", type: "collection", bind: "skills", children: [{id: "edit", type: "text_field", bind: "item.name"}]})
+    end
+  end
+end
