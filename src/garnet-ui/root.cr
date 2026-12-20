@@ -276,7 +276,8 @@ module Garnet::UI
     private record PictureCacheKey,
       width : Float32,
       height : Float32,
-      inset : Float32,
+      insets : ContentInsets,
+      writing_direction : Layout::WritingDirection,
       background : Garnet::Color?,
       decoration : BoxStyle?,
       theme_id : UInt64,
@@ -383,13 +384,13 @@ module Garnet::UI
     # Before a node's children are read, its `Bind`ings sync, its `Shown` and
     # `LabelText` are applied, its `Show` and `ListOf` reconcile and its
     # `BeforeLayout` callback runs.
-    def layout(width : Float32, height : Float32, *, pixel_scale = 0_f32) : Frame
+    def layout(width : Float32, height : Float32, *, pixel_scale = 0_f32, writing_direction : Layout::WritingDirection = Layout::WritingDirection::LTR) : Frame
       raise ClosedError.new("UI root is closed") if @closed
       active = @active_scratch
       active.clear
       @layout_tree.begin_sync
-      sync_node = uninitialized Proc(Entity, Int32, Bool, Bool, Tuple(Float32, Float32))
-      sync_node = ->(entity : Entity, depth : Int32, parent_vertical : Bool, displayed : Bool) : Tuple(Float32, Float32) do
+      sync_node = uninitialized Proc(Entity, Int32, Bool, Bool, Layout::WritingDirection, Tuple(Float32, Float32))
+      sync_node = ->(entity : Entity, depth : Int32, parent_vertical : Bool, displayed : Bool, inherited : Layout::WritingDirection) : Tuple(Float32, Float32) do
         if depth > 64 || active.size >= 10_000
           raise ArgumentError.new("UI depth/node limit exceeded (depth=#{depth}, nodes=#{active.size})")
         end
@@ -417,6 +418,7 @@ module Garnet::UI
         end
         entity[BeforeLayout]?.try(&.callback.call)
         node_layout = layout_of(entity, style)
+        direction = node_layout.writing_direction || inherited
         node_displayed = displayed && node_layout.display?
         horizontal_dir = node_layout.direction.row? || node_layout.direction.row_reverse?
         child_parent_vertical = !horizontal_dir
@@ -438,13 +440,13 @@ module Garnet::UI
         sum_h = 0_f32
         max_h = 0_f32
         live_children.each do |child|
-          cw, ch = sync_node.call(child, depth + 1, child_parent_vertical, node_displayed)
+          cw, ch = sync_node.call(child, depth + 1, child_parent_vertical, node_displayed, direction)
           next unless node_displayed
           cstyle = child[Style]
           clayout = layout_of(child, cstyle)
           next if !clayout.display? || clayout.absolute?
           vis_count += 1
-          ow = cw + MinExtent.margin_extent(clayout, false)
+          ow = cw + MinExtent.margin_extent(clayout, false, direction)
           oh = ch + MinExtent.margin_extent(clayout, true)
           sum_w += ow
           max_w = ow if ow > max_w
@@ -454,7 +456,7 @@ module Garnet::UI
         my_min_w, my_min_h = if !node_displayed
                                {0_f32, 0_f32}
                              else
-                               inset = 2_f32 * (node_layout.padding + node_layout.border)
+                               insets = ContentInsets.resolve(node_layout, direction)
                                chrome_wrapper = !entity[DockRegion]?.nil? || !entity[DockSlot]?.nil? || !entity[SplitPane]?.nil?
                                if vis_count > 0
                                  cw_content = (horizontal_dir && !node_layout.wrap?) ? (sum_w + node_layout.gap * (vis_count - 1)) : max_w
@@ -466,11 +468,11 @@ module Garnet::UI
                                  ch_content, has_h = MinExtent.leaf_content(entity, node_layout, true)
                                end
                                mw = MinExtent.resolve_axis(
-                                 cw_content, has_w, inset, node_layout.min_width, node_layout.width,
+                                 cw_content, has_w, insets.horizontal, node_layout.min_width, node_layout.width,
                                  node_layout.max_width, node_layout.shrink, chrome_wrapper, !parent_vertical
                                )
                                mh = MinExtent.resolve_axis(
-                                 ch_content, has_h, inset, node_layout.min_height, node_layout.height,
+                                 ch_content, has_h, insets.vertical, node_layout.min_height, node_layout.height,
                                  node_layout.max_height, node_layout.shrink, chrome_wrapper, parent_vertical
                                )
                                {mw, mh}
@@ -510,10 +512,10 @@ module Garnet::UI
         @layout_tree.sync(entity, effective_layout, live_children, measure, measure_key, keep_measure: keep_measure)
         {my_min_w, my_min_h}
       end
-      sync_node.call(entity, 0, true, true)
+      sync_node.call(entity, 0, true, true, writing_direction)
       @layout_tree.prune(active)
-      raw_boxes = @layout_tree.calculate_view(entity, width, height, pixel_scale: pixel_scale)
-      boxes, hidden_overlays = place_overlays(raw_boxes, width, height)
+      raw_boxes = @layout_tree.calculate_view(entity, width, height, pixel_scale: pixel_scale, writing_direction: writing_direction)
+      boxes, hidden_overlays = place_overlays(raw_boxes, width, height, writing_direction)
       entries = Array(Region).new(@last_entries_size)
       accessibility = Array(AccessibilityNode).new(@last_accessibility_size)
       scroll_limits = {} of Entity => Float32
@@ -525,15 +527,19 @@ module Garnet::UI
       path_stack = @path_stack
       path_stack.clear
       @animating = false
-      publish = uninitialized Proc(Entity, Region?, Garnet::Math::Mat4, Array(Region), Bool, Bool, Float32, Nil)
-      publish = ->(entity : Entity, parent_region : Region?, parent : Garnet::Math::Mat4, clips : Array(Region), visible : Bool, enabled : Bool, parent_scroll : Float32) do
+      publish = uninitialized Proc(Entity, Region?, Garnet::Math::Mat4, Array(Region), Bool, Bool, Float32, Layout::WritingDirection, Nil)
+      publish = ->(entity : Entity, parent_region : Region?, parent : Garnet::Math::Mat4, clips : Array(Region), visible : Bool, enabled : Bool, parent_scroll : Float32, inherited : Layout::WritingDirection) do
         style = entity[Style]
         box = boxes[entity]
         visible = visible && style.visible? && style.layout.display? && !entity.dead? && !hidden_overlays.includes?(entity)
         enabled = enabled && style.enabled?
         check_outputs(entity)
         published = entity[Published]?
-        entity << Box.new(box) unless entity[Box]?.try(&.rect) == box
+        layout = layout_of(entity, style)
+        direction = layout.writing_direction || inherited
+        insets = ContentInsets.resolve(layout, direction)
+        geometry = Box.new(box, insets, direction)
+        entity << geometry unless entity[Box]? == geometry
         if motion = entity[Motion]?.try(&.player)
           motion.observe(entity, visible)
           if visible
@@ -560,7 +566,7 @@ module Garnet::UI
           end
           entity.children.each do |child|
             next if child.dead?
-            publish.call(child, nil, Garnet::Math::Mat4.identity, EMPTY_REGIONS, false, false, 0_f32)
+            publish.call(child, nil, Garnet::Math::Mat4.identity, EMPTY_REGIONS, false, false, 0_f32, direction)
           end
           path_stack.pop
         else
@@ -575,8 +581,8 @@ module Garnet::UI
           end
           path_stack.push(entity)
           modal = entity if enabled && entity[Modal]?
-          inset = layout_of(entity, style).padding + style.layout.border
-          content_width = box.width - 2 * inset
+          content_width = box.width - insets.horizontal
+          content_height = box.height - insets.vertical
           edit = entity[Editable]?.try(&.field)
           selected = entity[Selected]?
           range = entity[RangeControl]?
@@ -584,7 +590,7 @@ module Garnet::UI
           decoration = entity[BoxStyle]?
           field = edit.try do |editable|
             focused = entity[Interactive]?.try(&.state.focused?) || false
-            editable.frame({content_width, 1_f32}.max, {box.height - 2 * inset, 1_f32}.max, inset, focused)
+            editable.frame({content_width, 1_f32}.max, {content_height, 1_f32}.max, insets.left, focused, insets.top)
           end
           region = Region.new(entity, world, box.width, box.height, parent_region, clips, enabled, field,
             decoration.try(&.corners) || BoxStyle::SQUARE)
@@ -646,7 +652,7 @@ module Garnet::UI
                       progress_fraction = progress ? progress.fraction(entity) : -1_f32
                       field_hash = field ? field.cache_hash : 0_u64
                       pic_key = PictureCacheKey.new(
-                        box.width, box.height, inset, style.background, decoration, @theme.object_id,
+                        box.width, box.height, insets, direction, style.background, decoration, @theme.object_id,
                         art ? art.object_id : 0_u64,
                         rich ? rich.object_id : 0_u64,
                         label ? label.object_id : 0_u64,
@@ -678,14 +684,14 @@ module Garnet::UI
                                          end
                                        end
                                        if content_width > 0 && box.height > 0 && (art || rich || label || icon || selected || range || progress || field)
-                                         canvas.translate(inset, inset)
+                                         canvas.translate(insets.left, insets.top)
                                          canvas.draw(art) if art
-                                         indicator_width = selected.try { |control| control.draw(canvas, entity, content_width, box.height - 2*inset, theme) } || 0_f32
-                                         canvas.translate(indicator_width, 0_f32) if indicator_width > 0
+                                         indicator_width = selected.try { |control| control.draw(canvas, entity, content_width, content_height, theme) } || 0_f32
+                                         canvas.translate(indicator_width, 0_f32) if indicator_width > 0 && direction.ltr?
                                          if range
-                                           range.draw(canvas, entity, content_width, box.height - 2*inset)
+                                           range.draw(canvas, entity, content_width, content_height)
                                          elsif progress
-                                           progress.draw(canvas, entity, content_width, box.height - 2*inset, theme)
+                                           progress.draw(canvas, entity, content_width, content_height, theme)
                                          elsif field
                                            field.draw(canvas)
                                          elsif rich
@@ -697,7 +703,7 @@ module Garnet::UI
                                            sh = label.shadow.try { |token| theme.resolve(token).as(Garnet::Color) }
                                            canvas.draw(label.drawing({content_width - indicator_width, 1_f32}.max, color, msdf_atlas: @msdf_atlas, shadow: sh))
                                          elsif icon
-                                           icon.draw(canvas, content_width, box.height - 2*inset, theme)
+                                           icon.draw(canvas, content_width, content_height, theme)
                                          end
                                        end
                                      end
@@ -723,17 +729,17 @@ module Garnet::UI
                           end
                         end
                         if content_width > 0 && box.height > 0
-                          canvas.translate(inset, inset)
+                          canvas.translate(insets.left, insets.top)
                           canvas.draw(art) if art
                           if paint
-                            canvas.save { paint.draw.call(canvas, content_width, box.height - 2 * inset) }
+                            canvas.save { paint.draw.call(canvas, content_width, content_height) }
                           end
-                          indicator_width = selected.try { |control| control.draw(canvas, entity, content_width, box.height - 2*inset, theme) } || 0_f32
-                          canvas.translate(indicator_width, 0_f32) if indicator_width > 0
+                          indicator_width = selected.try { |control| control.draw(canvas, entity, content_width, content_height, theme) } || 0_f32
+                          canvas.translate(indicator_width, 0_f32) if indicator_width > 0 && direction.ltr?
                           if range
-                            range.draw(canvas, entity, content_width, box.height - 2*inset)
+                            range.draw(canvas, entity, content_width, content_height)
                           elsif progress
-                            progress.draw(canvas, entity, content_width, box.height - 2*inset, theme)
+                            progress.draw(canvas, entity, content_width, content_height, theme)
                           elsif field
                             field.draw(canvas)
                           elsif rich
@@ -745,7 +751,7 @@ module Garnet::UI
                             sh = label.shadow.try { |token| theme.resolve(token).as(Garnet::Color) }
                             canvas.draw(label.drawing({content_width - indicator_width, 1_f32}.max, color, msdf_atlas: @msdf_atlas, shadow: sh))
                           elsif icon
-                            icon.draw(canvas, content_width, box.height - 2*inset, theme)
+                            icon.draw(canvas, content_width, content_height, theme)
                           end
                         end
                       end
@@ -774,19 +780,19 @@ module Garnet::UI
           if has_z
             children = entity.children.each_with_index.to_a.reject { |pair| pair[0].dead? }
             children.sort_by { |pair| {-(pair[0][Scene::Components::Z]?.try(&.z) || 0_f32), pair[1]} }.each do |pair|
-              publish.call(pair[0], region, world, child_clips, true, enabled, offset)
+              publish.call(pair[0], region, world, child_clips, true, enabled, offset, direction)
             end
           else
             entity.children.each do |child|
               next if child.dead?
-              publish.call(child, region, world, child_clips, true, enabled, offset)
+              publish.call(child, region, world, child_clips, true, enabled, offset, direction)
             end
           end
           path_stack.pop
         end
         nil
       end
-      publish.call(entity, nil, Garnet::Math::Mat4.identity, EMPTY_REGIONS, true, true, 0_f32)
+      publish.call(entity, nil, Garnet::Math::Mat4.identity, EMPTY_REGIONS, true, true, 0_f32, writing_direction)
       @last_entries_size = entries.size
       @last_accessibility_size = accessibility.size
       @last_elements_size = elements.size

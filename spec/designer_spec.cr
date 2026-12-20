@@ -702,3 +702,23 @@ describe "Widget motion triggers" do
     doc.binding_issues.first[1].should contain("boolean")
   end
 end
+
+describe "Mirrored collection navigation" do
+  it "moves to the cell visually left of the first column and back after scrolling" do
+    ctx = design_context
+    ctx.model.collections["skills"] = skill_catalog.create(inventory_rows)
+    root, _ = design_doc({id: "skills", type: "collection", columns: 2, bind: "skills", style: {height: 120, writing_direction: "rtl"}}).instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 320_f32, 120_f32)
+    driver.refresh
+    driver.router.focus_by_id("skills.key-0").should be_true
+    driver.key(:right)
+    driver.router.focused_id.should eq("skills.key-0")
+    driver.key(:left)
+    driver.router.focused_id.should eq("skills.key-1")
+    12.times { driver.key(:down) }
+    driver.key(:right)
+    driver.router.focused_id.should eq("skills.key-24")
+  ensure
+    driver.try &.close
+  end
+end

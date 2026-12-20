@@ -1,3 +1,4 @@
+require "./writing_direction"
 require "./widget_flow"
 require "./widget_templates"
 require "./widget_catalog"
@@ -140,6 +141,7 @@ module Garnet::UI
       getter values : Hash(String, Target(String))
       getter messages : Garnet::Localization::Messages?
       getter locale : String
+      getter writing_direction : Layout::WritingDirection?
       getter on_action : Proc(String, Nil)?
       getter on_item : Proc(String, String, Nil)?
       getter textures : Hash(String, Graphics::TextureRegion)
@@ -150,10 +152,13 @@ module Garnet::UI
                      @theme : Theme = Theme.dark,
                      @values : Hash(String, Target(String)) = {} of String => Target(String),
                      @messages : Garnet::Localization::Messages? = nil,
-                     @locale : String = "en",
+                     locale : String? = nil,
                      @on_action : Proc(String, Nil)? = nil,
                      @model = Model.new, @textures = {} of String => Graphics::TextureRegion,
-                     @reduced_motion = false, @on_item : Proc(String, String, Nil)? = nil)
+                     @reduced_motion = false, @on_item : Proc(String, String, Nil)? = nil,
+                     writing_direction : Layout::WritingDirection? = nil)
+        @locale = locale || "en"
+        @writing_direction = writing_direction || locale.try { |tag| UI.writing_direction(tag) }
         @fonts = fonts.is_a?(Text::RichFontSet) ? fonts : Text::RichFontSet.new(fonts)
       end
 
@@ -236,6 +241,9 @@ module Garnet::UI
           width: resolve_dim(@width, @width_percent),
           height: resolve_dim(@height, @height_percent),
           direction: parse_direction(@direction, default_direction),
+          writing_direction: @extra["writing_direction"]?.try { |value| Layout::WritingDirection.parse?(value.as_s) },
+          padding_start: scalar("padding_start"), padding_end: scalar("padding_end"),
+          margin_start: scalar("margin_start"), margin_end: scalar("margin_end"),
           min_width: dimension("min_width"), max_width: dimension("max_width"),
           min_height: dimension("min_height"), max_height: dimension("max_height"), basis: dimension("basis"),
           absolute: @extra["absolute"]?.try(&.as_bool) || false, wrap: @extra["wrap"]?.try(&.as_bool) || false,
@@ -467,6 +475,12 @@ module Garnet::UI
         scope = Scope.new
         pending = [] of Tuple(Entity, NodeSpec)
         root_entity = build_node(@root, context, scope, pending, {} of String => Entity)
+        # Set direction once on the mounted subtree, including when embedded
+        # in an editor or HUD with a different direction.
+        if direction = context.writing_direction
+          style = root_entity[Style]
+          root_entity << style.with_layout(style.layout.with_writing_direction(direction)) unless style.layout.writing_direction
+        end
         pending.each { |node, spec| overlays(root_entity, node, spec, context) }
         root_entity << Retained.new(scope)
         {root_entity, scope}

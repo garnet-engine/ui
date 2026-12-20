@@ -29,7 +29,8 @@ module Garnet::UI::Declarative
       "collection"  => WidgetDefinition.new("Content", %w[bind action columns row_height bind_filter sort_by descending draggable empty_text loading_text error_text], true),
       "list"        => WidgetDefinition.new("Content", %w[items row_height bind action]),
     }
-    STYLE_KEYS = %w[direction align justify width height min_width max_width min_height max_height basis
+    STYLE_KEYS = %w[direction writing_direction padding_start padding_end margin_start margin_end
+      align justify width height min_width max_width min_height max_height basis
       wrap absolute x y gap grow shrink padding padding_top padding_left padding_right padding_bottom
       margin margin_top margin_left margin_right margin_bottom border radius border_color font_size
       background foreground visible clip enabled opacity border_left border_right border_top border_bottom]
@@ -63,8 +64,24 @@ module Garnet::UI::Declarative
       when "min_width", "min_height", "max_width", "max_height", "basis", "width", "height"
         length = value.to_s.rchop('%').to_f32?
         raise ArgumentError.new("Invalid #{key}") unless length && length.finite? && length >= 0
+      when "padding_start", "padding_end", "margin_start", "margin_end"
+        check_logical_spacing(key, value)
+      else
+        check_alignment(key, value)
+      end
+    end
+
+    private def self.check_logical_spacing(key, value)
+      number = value.raw.as?(Int64 | Float64).try(&.to_f32)
+      raise ArgumentError.new("Invalid #{key}") unless number && number.finite? && (key.starts_with?("margin") || number >= 0)
+    end
+
+    private def self.check_alignment(key, value)
+      case key
       when "align"
         raise ArgumentError.new("Invalid alignment") unless value.as_s.in?("center", "start", "end", "stretch")
+      when "writing_direction"
+        raise ArgumentError.new("Invalid writing direction") unless value.as_s?.in?("ltr", "rtl", "inherit")
       when "direction"
         raise ArgumentError.new("Invalid direction") unless value.as_s.in?("column", "row", "column_reverse", "row_reverse")
       when "justify"

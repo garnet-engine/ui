@@ -125,6 +125,9 @@ module Garnet::UI::Declarative
     property list : Entity?
 
     def reveal(slot, column, direction) : String?
+      if slot[Box]?.try(&.writing_direction.rtl?) && (direction.left? || direction.right?)
+        direction = direction.left? ? FocusDirection::Right : FocusDirection::Left
+      end
       return if direction.left? && column.zero?
       return if direction.right? && column + 1 >= columns
       index = slot[RowIndex].value * columns + column

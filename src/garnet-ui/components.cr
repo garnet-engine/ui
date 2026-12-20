@@ -63,10 +63,33 @@ module Garnet::UI
     end
   end
 
+  # Content origin and available space for painting and pointer geometry.
+  record ContentInsets, left : Float32, top : Float32, right : Float32, bottom : Float32 do
+    ZERO = new(0_f32, 0_f32, 0_f32, 0_f32)
+
+    def self.resolve(layout : Layout::Style, direction : Layout::WritingDirection) : self
+      left, right = direction.rtl? ? {layout.padding_end, layout.padding_start} : {layout.padding_start, layout.padding_end}
+      new((left || layout.padding_left || layout.padding) + layout.border,
+        (layout.padding_top || layout.padding) + layout.border,
+        (right || layout.padding_right || layout.padding) + layout.border,
+        (layout.padding_bottom || layout.padding) + layout.border)
+    end
+
+    def horizontal : Float32
+      left + right
+    end
+
+    def vertical : Float32
+      top + bottom
+    end
+  end
+
   struct Box < Garnet::Component
     getter rect : Layout::Rect
+    getter insets : ContentInsets
+    getter writing_direction : Layout::WritingDirection
 
-    def initialize(@rect)
+    def initialize(@rect, @insets = ContentInsets::ZERO, @writing_direction = Layout::WritingDirection::LTR)
     end
   end
 

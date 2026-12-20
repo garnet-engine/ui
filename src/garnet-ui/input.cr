@@ -906,7 +906,8 @@ module Garnet::UI
           end
         end
         if (direction.left? || direction.right?) && (focused = @focused) && (range = focused.entity[RangeControl]?)
-          range.adjust(focused.entity, direction.left? ? -1 : 1)
+          decrease = direction.left? != focused.entity[Box].writing_direction.rtl?
+          range.adjust(focused.entity, decrease ? -1 : 1)
           changed = true
           next
         end

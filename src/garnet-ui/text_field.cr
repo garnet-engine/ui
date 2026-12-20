@@ -319,7 +319,7 @@ module Garnet::UI
     @label : Label?
     @offset = 0_f32
     @scroll_y = 0_f32
-    @cached_frame_key : Tuple(UInt64, Int32, Int32, String?, Float32, Float32, Float32, Bool)?
+    @cached_frame_key : Tuple(UInt64, Int32, Int32, String?, Float32, Float32, Float32, Float32, Bool)?
     @cached_frame : TextFieldFrame?
 
     def initialize(value : String, @family : Text::FontFamily, @size = 18_f32,
@@ -327,9 +327,9 @@ module Garnet::UI
       @buffer = TextBuffer.new(value, max_bytes, multiline: multiline)
     end
 
-    protected def frame(width : Float32, height : Float32, inset : Float32, focused : Bool) : TextFieldFrame
+    protected def frame(width : Float32, height : Float32, inset : Float32, focused : Bool, top : Float32 = inset) : TextFieldFrame
       composing = buffer.composition
-      cache_key = {buffer.revision, buffer.cursor, buffer.anchor, composing, width, height, inset, focused}
+      cache_key = {buffer.revision, buffer.cursor, buffer.anchor, composing, width, height, inset, top, focused}
       if (cached = @cached_frame) && @cached_frame_key == cache_key
         return cached
       end
@@ -357,7 +357,7 @@ module Garnet::UI
       @offset = @offset.clamp(0_f32, {paragraph.width - width + 1_f32, 0_f32}.max)
       @scroll_y = @scroll_y.clamp(0_f32, {paragraph.height - height, 0_f32}.max)
       built = TextFieldFrame.new(self, paragraph, label.drawing(wrap_width), @offset, @scroll_y,
-        inset, focused ? position : nil, focused ? selected : (0...0), !!composing)
+        inset, focused ? position : nil, focused ? selected : (0...0), !!composing, top)
       @cached_frame_key = cache_key
       @cached_frame = built
       built
@@ -410,7 +410,7 @@ module Garnet::UI
 
     def initialize(@field, @paragraph : Text::Paragraph, @drawing : Graphics::Drawing,
                    @offset : Float32, @scroll_y : Float32, @inset : Float32, @caret : Text::CaretPosition?,
-                   @selection : Range(Int32, Int32), @composing : Bool)
+                   @selection : Range(Int32, Int32), @composing : Bool, @top : Float32 = @inset)
     end
 
     protected def cache_hash : UInt64
@@ -420,14 +420,14 @@ module Garnet::UI
     protected def select(x : Float32, y : Float32, extend_selection = false) : Nil
       buffer = field.buffer
       return unless buffer.text == @paragraph.text
-      caret = @paragraph.hit_test(x - @inset + @offset, y - @inset + @scroll_y)
+      caret = @paragraph.hit_test(x - @inset + @offset, y - @top + @scroll_y)
       offset = buffer.nearest(caret.byte_offset)
       buffer.select(extend_selection ? buffer.anchor : offset, offset)
     end
 
     protected def caret_rect : Layout::Rect?
       caret = @caret || return
-      Layout::Rect.new(@inset + caret.x - @offset, @inset + caret.top - @scroll_y, 1_f32, caret.height)
+      Layout::Rect.new(@inset + caret.x - @offset, @top + caret.top - @scroll_y, 1_f32, caret.height)
     end
 
     protected def draw(canvas : Graphics::Recorder) : Nil

@@ -139,13 +139,15 @@ module Garnet::UI
   module MinExtent
     UNCONSTRAINED = Layout::Constraints.new(nil, nil, false, false)
 
-    def self.compute(entity : Entity, vertical : Bool, *, on_parent_main : Bool = true) : Float32
+    def self.compute(entity : Entity, vertical : Bool, *, on_parent_main : Bool = true, inherited : Layout::WritingDirection = Layout::WritingDirection::LTR) : Float32
       return 0_f32 if entity.dead?
       style = entity[Style]? || return 0_f32
       return 0_f32 unless style.layout.display?
       return 0_f32 if entity[Shown]?.try(&.value) == false
       layout = entity[Spacing]?.try(&.apply(style.layout)) || style.layout
-      inset = 2_f32 * (layout.padding + layout.border)
+      direction = layout.writing_direction || inherited
+      insets = ContentInsets.resolve(layout, direction)
+      inset = vertical ? insets.vertical : insets.horizontal
       max_len = vertical ? layout.max_height : layout.max_width
 
       if split = entity[SplitPane]?
@@ -156,7 +158,7 @@ module Garnet::UI
       chrome_wrapper = !entity[DockRegion]?.nil? || !entity[DockSlot]?.nil?
       min_len = vertical ? layout.min_height : layout.min_width
       fixed_len = vertical ? layout.height : layout.width
-      content, has_content = measure_content(entity, layout, vertical)
+      content, has_content = measure_content(entity, layout, vertical, direction)
 
       resolve_axis(content, has_content, inset, min_len, fixed_len, max_len, layout.shrink, chrome_wrapper, on_parent_main)
     end
@@ -182,15 +184,21 @@ module Garnet::UI
       clamp_max(raw, max_len)
     end
 
-    def self.outer(entity : Entity, vertical : Bool, *, on_parent_main : Bool = true) : Float32
-      inner = compute(entity, vertical, on_parent_main: on_parent_main)
+    def self.outer(entity : Entity, vertical : Bool, *, on_parent_main : Bool = true, inherited : Layout::WritingDirection = Layout::WritingDirection::LTR) : Float32
+      inner = compute(entity, vertical, on_parent_main: on_parent_main, inherited: inherited)
       style = entity[Style]? || return inner
       layout = entity[Spacing]?.try(&.apply(style.layout)) || style.layout
-      inner + margin_extent(layout, vertical)
+      inner + margin_extent(layout, vertical, inherited)
     end
 
-    def self.margin_extent(layout : Layout::Style, vertical : Bool) : Float32
-      a, b = vertical ? {layout.margin_top, layout.margin_bottom} : {layout.margin_left, layout.margin_right}
+    def self.margin_extent(layout : Layout::Style, vertical : Bool, inherited : Layout::WritingDirection = Layout::WritingDirection::LTR) : Float32
+      a, b = if vertical
+               {layout.margin_top, layout.margin_bottom}
+             elsif (layout.writing_direction || inherited).rtl?
+               {layout.margin_end || layout.margin_left, layout.margin_start || layout.margin_right}
+             else
+               {layout.margin_start || layout.margin_left, layout.margin_end || layout.margin_right}
+             end
       (a.unit.points? ? a.value : 0_f32) + (b.unit.points? ? b.value : 0_f32)
     end
 
@@ -234,7 +242,7 @@ module Garnet::UI
       {value, max_len.value}.min
     end
 
-    private def self.measure_content(entity : Entity, layout : Layout::Style, vertical : Bool) : Tuple(Float32, Bool)
+    private def self.measure_content(entity : Entity, layout : Layout::Style, vertical : Bool, direction : Layout::WritingDirection) : Tuple(Float32, Bool)
       horizontal_dir = layout.direction.row? || layout.direction.row_reverse?
       is_main_axis = (vertical && !horizontal_dir) || (!vertical && horizontal_dir)
       child_count = 0
@@ -248,7 +256,7 @@ module Garnet::UI
         next if child[Shown]?.try(&.value) == false
         next if child_style.layout.absolute?
         child_count += 1
-        ext = outer(child, vertical, on_parent_main: is_main_axis)
+        ext = outer(child, vertical, on_parent_main: is_main_axis, inherited: direction)
         total += ext
         max_child = ext if ext > max_child
       end
