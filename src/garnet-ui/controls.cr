@@ -16,11 +16,18 @@ module Garnet::UI
       checked?(entity) ? "On" : "Off"
     end
 
+    # The leading edge reserved by a checkbox or switch and its label gap.
+    def indicator_width(width : Float32, height : Float32) : Float32
+      size = {16_f32, width, height}.min
+      return 0_f32 unless size > 0
+      (@switch ? {size * 1.8_f32, width}.min : size) + 6_f32
+    end
+
     protected def draw(canvas, entity : Entity, width : Float32, height : Float32, theme : Theme) : Float32
       checked = checked?(entity)
       size = {16_f32, width, height}.min
       return 0_f32 unless size > 0
-      wide = @switch ? {size * 1.8_f32, width}.min : size
+      wide = indicator_width(width, height) - 6_f32
       rtl = entity[Box].writing_direction.rtl?
       left = rtl ? width - wide : 0_f32
       y = (height - size) / 2_f32

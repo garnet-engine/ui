@@ -1026,3 +1026,42 @@ destination. Each destination belongs to one input. Resolution applies
 the source, variant, supplied input (or its default) and then local
 overrides. An omitted input without a default leaves the variant or source
 intact. Wrong types, unknown inputs and missing targets fail resolution.
+
+### Caption typography
+
+Register project fonts once in shared startup code before loading the screen.
+Pass a `Text::FontFamily` for an ordered list of fallback faces or a
+`Text::RichFontSet` for bold and italic faces and named inline icons.
+
+```crystal
+Garnet::UI::Declarative::FontLibrary.register("Harbor", fonts)
+```
+
+A label, rich caption or control caption can then use this style.
+
+```json
+{
+  "font_family": "Harbor",
+  "font_size": 20,
+  "text_align": "center",
+  "text_direction": "auto",
+  "text_wrap": "break_word",
+  "line_height": 30,
+  "max_lines": 2
+}
+```
+
+Omit `font_family` to use the mount's fonts. Unknown names fail validation.
+Paragraph alignment accepts `start`, `center` and `end`. Reading direction accepts
+`auto`, `ltr` and `rtl` independently of the container. Shaping uses the mount
+locale. The default wrap mode is `word`. Use `break_word` to allow grapheme
+breaks when a word exceeds the available width. Line height is a minimum
+in layout units. Omitting `max_lines` leaves the line count unrestricted
+within the text engine's limits.
+
+With a line limit from 1 to 4096, the caption shortens overflowing text
+at a grapheme boundary and adds an ellipsis. If even the marker cannot fit,
+the visible caption is empty. The full text remains available to accessibility.
+The ellipsis carries no link. Call `label.truncated?(width)` to check whether
+the visible caption was shortened. In code, use `UI::Typography` and
+`Label#with_text` to keep the same settings when captions change.

@@ -177,9 +177,23 @@ module Garnet::UI
     def initialize(@text : String, @family : Text::FontFamily, size : Number = 18,
                    @color : Garnet::Color = Garnet::Color::WHITE,
                    @msdf_atlas : MsdfAtlasSource? = nil,
-                   @shadow : Paint? = nil)
+                   @shadow : Paint? = nil, *, @typography = Typography.new)
       @size = size.to_f32
       raise ArgumentError.new("Invalid font size") unless @size.finite? && @size > 0 && @size <= 4096
+    end
+
+    def with_text(value : String) : self
+      self.class.new(value, family, size, color, @msdf_atlas, @shadow, typography: @typography)
+    end
+
+    def truncated?(width : Float32) : Bool
+      !!@typography.max_lines && paragraph(width).text != text
+    end
+
+    private def shape(value, width)
+      words = Text::Paragraph.layout(value, family, @typography.style(size, width))
+      return words unless @typography.break_words? && words.width > width
+      Text::Paragraph.layout(value, family, @typography.style(size, width, Text::WrapMode::Grapheme))
     end
 
     def paragraph(width : Float32) : Text::Paragraph
@@ -188,7 +202,16 @@ module Garnet::UI
         @cache.clear
         @drawings.clear
       end
-      @cache[width] ||= Text::Paragraph.layout(text, family, Text::ParagraphStyle.new(size, width))
+      @cache[width] ||= begin
+        full = shape(text, width)
+        if @typography.limited?(full)
+          @typography.fit(text) do |bytes, marker|
+            shape(marker ? text.byte_slice(0, bytes).rstrip(' ') + "…" : "", width)
+          end
+        else
+          full
+        end
+      end
     end
 
     def drawing(width : Float32, paint : Garnet::Color = color, *,
@@ -264,15 +287,17 @@ module Garnet::UI
     # (CSS `min-content` width for wrappable text). Cached per label.
     def min_word_width : Float32
       @min_word_width ||= begin
-        if @text.empty?
+        if @text.empty? || @typography.max_lines
           0_f32
+        elsif @typography.break_words?
+          paragraph(1_f32).width
         elsif !@text.each_char.any?(&.whitespace?)
           paragraph(1_000_000_f32).width
         else
           max_w = 0_f32
           @text.split do |word|
             next if word.empty?
-            w = Text::Paragraph.layout(word, @family, Text::ParagraphStyle.new(@size, 1_000_000_f32)).width
+            w = Text::Paragraph.layout(word, @family, @typography.style(@size, 1_000_000_f32)).width
             max_w = w if w > max_w
           end
           max_w

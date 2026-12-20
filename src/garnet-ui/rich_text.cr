@@ -13,8 +13,10 @@ module Garnet::UI
 
     def initialize(spans : Indexable(Text::RichSpan), fonts : Text::RichFontSet | Text::FontFamily,
                    size : Number = 18, @color : Garnet::Color = Garnet::Color::WHITE,
-                   @align : Text::TextAlign = Text::TextAlign::Start,
-                   @msdf_atlas : MsdfAtlasSource? = nil, *, @wrap_long_words = false)
+                   align : Text::TextAlign = Text::TextAlign::Start,
+                   @msdf_atlas : MsdfAtlasSource? = nil, *, @wrap_long_words = false,
+                   @typography = Typography.new(align))
+      @align = @typography.align
       @spans = spans.to_a
       @fonts = fonts.is_a?(Text::RichFontSet) ? fonts : Text::RichFontSet.new(fonts)
       @size = size.to_f32
@@ -24,9 +26,9 @@ module Garnet::UI
     def self.markup(text : String, fonts : Text::RichFontSet | Text::FontFamily,
                     size : Number = 18, color : Garnet::Color = Garnet::Color::WHITE,
                     align : Text::TextAlign = Text::TextAlign::Start,
-                    msdf_atlas : MsdfAtlasSource? = nil) : self
+                    msdf_atlas : MsdfAtlasSource? = nil, *, typography = Typography.new(align)) : self
       font_set = fonts.is_a?(Text::RichFontSet) ? fonts : Text::RichFontSet.new(fonts)
-      new(Text::RichText.parse_markup(text, font_set.icons), font_set, size, color, align, msdf_atlas)
+      new(Text::RichText.parse_markup(text, font_set.icons), font_set, size, color, align, msdf_atlas, typography: typography)
     end
 
     def plain_text : String
@@ -36,7 +38,7 @@ module Garnet::UI
     # Keep the original label's layout policy and caches untouched.
     def with_word_breaks : self
       return self if @wrap_long_words
-      self.class.new(@spans, @fonts, @size, @color, @align, @msdf_atlas, wrap_long_words: true)
+      self.class.new(@spans, @fonts, @size, @color, @align, @msdf_atlas, wrap_long_words: true, typography: @typography)
     end
 
     def paragraph(width : Float32) : Text::RichParagraph
@@ -46,13 +48,43 @@ module Garnet::UI
         @drawings.clear
       end
       @cache[width] ||= begin
-        words = Text::RichParagraph.layout(@spans, @fonts, Text::ParagraphStyle.new(@size, width, align: @align))
-        if @wrap_long_words && words.width > width && width >= @size
-          Text::RichParagraph.layout(@spans, @fonts, Text::ParagraphStyle.new(@size, width, wrap: :grapheme, align: @align))
+        full = shape(@spans, width)
+        if @typography.limited?(full)
+          source = @spans.join { |span| span.icon? ? "\uFFFC" : span.text }
+          @typography.fit(source) { |bytes, marker| shape(prefix(bytes, marker), width) }
         else
-          words
+          full
         end
       end
+    end
+
+    def truncated?(width : Float32) : Bool
+      !!@typography.max_lines && paragraph(width).spans != @spans
+    end
+
+    private def shape(spans, width)
+      words = Text::RichParagraph.layout(spans, @fonts, @typography.style(@size, width))
+      if (@typography.break_words? || (@wrap_long_words && width >= @size)) && words.width > width
+        Text::RichParagraph.layout(spans, @fonts, @typography.style(@size, width, Text::WrapMode::Grapheme))
+      else
+        words
+      end
+    end
+
+    private def prefix(bytes, marker)
+      result = [] of Text::RichSpan
+      @spans.each do |span|
+        break if bytes <= 0
+        size = span.icon? ? 3 : span.text.bytesize
+        if bytes < size
+          result << Text::RichSpan.new(span.text.byte_slice(0, bytes), span.style)
+          break
+        end
+        result << span
+        bytes -= size
+      end
+      result << Text::RichSpan.new("…") if marker
+      result
     end
 
     def drawing(width : Float32, paint : Garnet::Color = @color,
@@ -175,6 +207,7 @@ module Garnet::UI
 
     # Minimum horizontal width needed without breaking inside any word. Cached per label.
     def min_word_width : Float32
+      return 0_f32 if @typography.max_lines
       @min_word_width ||= paragraph(1_f32).width
     end
   end
