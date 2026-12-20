@@ -891,7 +891,16 @@ controls. The [designer specs](spec/designer_spec.cr) exercise each control.
   the `{}` placeholder in `format`. A progress bar divides by its positive
   `divisor` before clamping. Use `bind_divisor` to read a changing maximum
   from another numeric target. A nonpositive maximum empties the gauge.
-  Set `style.foreground` to tint the fill. A list recycles string rows of `row_height`
+  Set `style.foreground` to tint the fill. For a low-value warning, set
+  `warning_below_percent` to a number from 0 to 100. Below that percentage
+  the bar uses `warning_color`, a theme token or hex color that defaults to
+  `destructive`. At or above the threshold it uses the original fill.
+  Omit the threshold to disable the warning. The comparison uses the
+  displayed fraction, including changes to a bound maximum.
+  [The health example](examples/health.ui.json) binds a slider, a caption
+  formatted with `{:.0f}` and a progress bar to one writable `hp` number.
+  Keep the number visible so the player can also read health without color.
+- A list recycles string rows of `row_height`
   and sends the action suffixed with a colon and the current zero-based index.
   Use `Model.new(strict: true)` and populate `commands` to reject unresolved
   bindings and commands on mount. Unbound v1 sample text remains supported.

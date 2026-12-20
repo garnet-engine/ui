@@ -1,0 +1,22 @@
+{
+  "schema": "garnet-ui-v1",
+  "root": {
+    "id": "hud", "type": "column",
+    "style": {"width": "100%", "height": "100%", "background": "#101827", "align": "center", "justify": "center"},
+    "children": [{
+      "id": "panel", "type": "column",
+      "style": {"width": "90%", "max_width": 412, "padding": 24, "gap": 14, "background": "#1e2b3e", "radius": 12},
+      "children": [
+        {"id": "reading", "type": "label", "bind": "hp", "format": "HP {:.0f} / 100",
+          "style": {"font_size": 23, "foreground": "#f3f6fb"}},
+        {"id": "health", "type": "progress", "bind": "hp", "divisor": 100, "accessible_name": "Health",
+          "warning_below_percent": 25, "warning_color": "destructive",
+          "style": {"height": 16, "radius": 8, "background": "#101827", "foreground": "#8fe2cb"}},
+        {"id": "hint", "type": "label", "text": "Adjust health to test the 25% warning",
+          "style": {"font_size": 15, "foreground": "#b2c2d8"}},
+        {"id": "input", "type": "slider", "bind": "hp", "test_id": "health-input", "accessible_name": "Adjust health",
+          "minimum": 0, "maximum": 100, "step": 1, "value": 70, "style": {"height": 32}}
+      ]
+    }]
+  }
+}
