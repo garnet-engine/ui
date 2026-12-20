@@ -197,3 +197,112 @@ describe "Phase 2 U1 Declarative UI, Rich Text, Incremental Layout & WorldUI3D" 
     end
   end
 end
+
+describe "Language-aware UI layout" do
+  it "uses script before regional and language defaults and ignores extensions" do
+    %w[ar-EG HE fa_IR ur zh-Arab ar-Arab-EG az_IR pa-PK-U-nu-latn en-Adlm ckb dv].each do |tag|
+      Garnet::UI.writing_direction(tag).should eq(Garnet::Layout::WritingDirection::RTL)
+    end
+    %w[en fr-CA ar-Latn ar_Latn_EG pa-IN sd-IN az-Latn-IR en-x-arab pseudo unknown].each do |tag|
+      Garnet::UI.writing_direction(tag).should eq(Garnet::Layout::WritingDirection::LTR)
+    end
+  end
+
+  it "moves hit targets with translated controls without changing document order" do
+    doc = Garnet::UI::Declarative::Document.from_json(<<-JSON)
+      {"schema":"garnet-ui-v1","root":{"id":"bar","type":"row","style":{"padding_start":10},"children":[
+        {"id":"go","type":"button","test_id":"first","locale_key":"go","action":"start","style":{"width":50,"margin_start":5}},
+        {"id":"stay","type":"button","test_id":"second","text":"Wait","action":"wait","style":{"width":50}}
+      ]}}
+      JSON
+    messages = Garnet::Localization::Messages.new("en", {"en" => {"go" => "Go"}})
+    fired = [] of String
+    {"ar" => 135_f32, "en" => 15_f32}.each do |tag, x|
+      ctx = Garnet::UI::Declarative::MountContext.new(u1_font_family, locale: tag, messages: messages,
+        on_action: ->(action : String) { fired << action; nil })
+      entity, _scope = doc.instantiate(ctx)
+      driver = Garnet::UI::TestDriver.new(entity, 200_f32, 40_f32)
+      begin
+        buttons = driver.frame.accessibility.select(&.test_id)
+        buttons.map(&.test_id).should eq(["first", "second"])
+        buttons.first.bounds.x.should eq(x)
+        buttons.first.label.should eq("Go")
+        driver.pointer_click(x + 10, 20_f32)
+      ensure
+        driver.close
+      end
+    end
+    fired.should eq(["start", "start"])
+  end
+
+  it "inherits direction through a nested row and permits a fixed-direction subtree" do
+    doc = Garnet::UI::Declarative::Document.from_json(<<-JSON)
+      {"schema":"garnet-ui-v1","root":{"id":"outer","type":"column","children":[
+        {"id":"bar","type":"row","children":[{"id":"a","type":"panel","style":{"width":20,"height":12}}]},
+        {"id":"time","type":"row","style":{"writing_direction":"ltr"},"children":[{"id":"b","type":"panel","style":{"width":20,"height":12}}]}
+      ]}}
+      JSON
+    entity, _scope = doc.instantiate(Garnet::UI::Declarative::MountContext.new(u1_font_family, writing_direction: :rtl))
+    root = Garnet::UI::Root.new(entity)
+    frame = root.layout(100_f32, 60_f32)
+    frame.box(entity.children.first.children.first).x.should eq(80)
+    frame.box(entity.children.last.children.first).x.should eq(0)
+  ensure
+    root.try &.close
+  end
+
+  it "rejects invalid directions and spacing before mounting" do
+    [%({"writing_direction":"left"}), %({"padding_end":-1}), %({"margin_start":"near"})].each do |style|
+      expect_raises(ArgumentError) { Garnet::UI::Declarative::StyleSpec.from_any(JSON.parse(style)) }
+    end
+  end
+end
+
+describe "Mirrored control geometry" do
+  it "changes direction in place, preserving the text input's independent x and y insets" do
+    field = Garnet::UI::TextField.new("", u1_font_family, 16_f32)
+    layout = Garnet::Layout::Style.new(padding_start: 28, padding_end: 4, padding_top: 8)
+    node = Garnet::UI::Widgets.text_field(field, Garnet::UI::Style.new(layout))
+    root = Garnet::UI::Root.new(node)
+    router = Garnet::UI::Router.new
+    router.present(root.layout(180_f32, 40_f32))
+    router.focus_entity(node).should be_true
+    router.present(root.layout(180_f32, 40_f32))
+    left = router.text_input_rect || fail("Missing LTR caret")
+    router.present(root.layout(180_f32, 40_f32, writing_direction: :rtl))
+    right = router.text_input_rect || fail("Missing RTL caret")
+    left.x.should eq(right.x + 24)
+    left.y.should eq(right.y)
+    node[Garnet::UI::Box].insets.right.should eq(28)
+  ensure
+    root.try &.close
+  end
+
+  it "follows a rich link only within the painted text after logical padding" do
+    actions = [] of String
+    label = Garnet::UI::RichLabel.markup("<link=go>Open</link>", u1_font_family)
+    style = Garnet::Layout::Style.new(writing_direction: :rtl, padding_end: 60, padding_top: 10)
+    node = Garnet::UI::Widgets.rich_text(label, Garnet::UI::Style.new(style)) { |id| actions << id }
+    driver = Garnet::UI::TestDriver.new(node, 180_f32, 48_f32)
+    driver.pointer_click(6_f32, 16_f32)
+    actions.should be_empty
+    driver.pointer_click(66_f32, 16_f32)
+    actions.should eq(["go"])
+  ensure
+    driver.try &.close
+  end
+
+  it "matches a mirrored slider's pointer axis and physical arrow keys" do
+    layout = Garnet::Layout::Style.new(writing_direction: :rtl, padding_start: 20)
+    slider = Garnet::UI::Widgets.slider(step: 0.1_f32, style: Garnet::UI::Style.new(layout))
+    driver = Garnet::UI::TestDriver.new(slider, 120_f32, 40_f32)
+    driver.pointer_click(20_f32, 20_f32)
+    slider[Garnet::UI::Amount].value.should be_close(0.8_f32, 0.001)
+    driver.key(:right)
+    slider[Garnet::UI::Amount].value.should be_close(0.7_f32, 0.001)
+    driver.key(:left)
+    slider[Garnet::UI::Amount].value.should be_close(0.8_f32, 0.001)
+  ensure
+    driver.try &.close
+  end
+end

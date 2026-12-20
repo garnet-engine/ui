@@ -111,3 +111,22 @@ it "auto-sizes a popover with nil height from wrapped label content and updates 
 ensure
   driver.try &.close
 end
+
+describe "Mirrored overlays" do
+  it "anchors start to a nested RTL control on the first frame and after a direction change" do
+    root = OverlayUI::Widgets.panel
+    row = Garnet::Layout::Style.new(direction: :row, width: 200, height: 30)
+    group = OverlayUI::Widgets.panel(OverlayUI::Style.new(row.with_writing_direction(:rtl)))
+    button = OverlayUI::Widgets.button(style: OverlayUI::Style.new(Garnet::Layout::Style.new(width: 40)))
+    root << group
+    group << button
+    popup = OverlayUI::Widgets.popover(root, button, 90_f32, 40_f32)
+    popup << OverlayUI::Shown.new(true)
+    driver = OverlayUI::TestDriver.new(root, 300_f32, 160_f32)
+    driver.frame.box(popup).x.should eq(110)
+    group << OverlayUI::Style.new(row)
+    driver.refresh.box(popup).x.should eq(0)
+  ensure
+    driver.try &.close
+  end
+end

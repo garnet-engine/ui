@@ -192,10 +192,10 @@ module Garnet::UI
     def follow_link(event : Event) : Bool
       action = @on_link || return false
       position = event.local_position || return false
-      style = event.target[Style]? || return false
-      inset = style.layout.padding + style.layout.border
-      width = {event.target_width - 2_f32 * inset, 1_f32}.max
-      target = @label.link_at(position[0] - inset, position[1] - inset, width) || return false
+      insets = event.target[Box]?.try(&.insets) || return false
+      width = {event.target_width - insets.horizontal, 1_f32}.max
+      return false if position[0] < insets.left || position[0] >= insets.left + width || position[1] < insets.top
+      target = @label.link_at(position[0] - insets.left, position[1] - insets.top, width) || return false
       event.defer { action.call(target) }
       true
     end

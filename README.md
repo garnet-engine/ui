@@ -780,6 +780,44 @@ an entity from `spec.attributes` and `ctx`. The document attaches the name,
 children and accessibility metadata. Use `x-` for private style extensions.
 Unrecognized style keys fail validation.
 
+### Layout for translated screens
+
+Pass the player's locale to `MountContext` when mounting a document.
+The selected locale sets the writing direction even when the translation
+for a particular label comes from a fallback catalog.
+
+```crystal
+context = Garnet::UI::Declarative::MountContext.new(family, messages: messages, locale: "ar-EG")
+screen, scope = document.instantiate(context)
+```
+
+Use `writing_direction: :ltr` or `:rtl` on the context to override detection.
+If both locale and direction are omitted, the document inherits its host's
+direction. Message lookup still defaults to English. For imperative UI, use
+`root.layout(width, height, writing_direction: UI.writing_direction(tag))`.
+Changing that argument relays out the tree. Remount to change translations.
+
+In JSON, `style.writing_direction` accepts `"ltr"`, `"rtl"` or `"inherit"`.
+An explicit style wins over the mount context, so a playback timeline can
+remain left-to-right inside a right-to-left screen. Flex `direction` still
+chooses the row or column axis. Numeric `padding_start`, `padding_end`,
+`margin_start` and `margin_end` follow the writing direction and override
+the corresponding left and right edges. `UI::Box` exposes the resolved
+`writing_direction` and `insets` for custom controls.
+
+Rows, selection indicators, progress bars, slider input, grid navigation
+and popup alignment follow the layout. Document order, absolute coordinates
+and artwork stay unchanged. The text engine determines paragraph direction
+from the text, independently of the layout.
+
+The direction index uses [Unicode CLDR 49](https://github.com/unicode-org/cldr/tree/release-49/common)
+script metadata and likely subtags. An explicit script takes priority over
+region and language defaults. Unknown languages without a recognized script
+use left-to-right. The lookup accepts hyphenated and underscore-separated
+tags and skips extensions. To regenerate from that release, run
+`python3 scripts/generate_writing_directions.py /path/to/cldr/common > src/garnet-ui/locale_scripts.cr`.
+The [Unicode license](LICENSE-UNICODE) covers the generated data.
+
 The v1 document supports checkbox, switch, slider, text_field, radio_group,
 select, tabs, image, shape, list and stack alongside the original layout and text
 controls. The [designer specs](spec/designer_spec.cr) exercise each control.

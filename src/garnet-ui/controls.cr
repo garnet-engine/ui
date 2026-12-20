@@ -21,17 +21,19 @@ module Garnet::UI
       size = {16_f32, width, height}.min
       return 0_f32 unless size > 0
       wide = @switch ? {size * 1.8_f32, width}.min : size
+      rtl = entity[Box].writing_direction.rtl?
+      left = rtl ? width - wide : 0_f32
       y = (height - size) / 2_f32
       accent = checked ? Garnet::Color.new(0.16_f32, 0.55_f32, 0.72_f32, 1_f32) : Garnet::Color.new(0.26_f32, 0.28_f32, 0.31_f32, 1_f32)
-      canvas.fill(Vector::Path.build { |path| path.round_rect(0, y, wide, size, @switch ? size/2 : 3_f32) }, accent)
+      canvas.fill(Vector::Path.build { |path| path.round_rect(left, y, wide, size, @switch ? size/2 : 3_f32) }, accent)
       if @switch
-        x = checked ? wide - size/2_f32 : size/2_f32
-        canvas.fill(Vector::Path.build { |path| path.circle(x, y + size/2_f32, size*0.32_f32) }, Garnet::Color::WHITE)
+        x = checked != rtl ? wide - size/2_f32 : size/2_f32
+        canvas.fill(Vector::Path.build { |path| path.circle(left + x, y + size/2_f32, size*0.32_f32) }, Garnet::Color::WHITE)
       elsif checked
         mark = Vector::Path.build do |path|
-          path.move_to(size*0.2_f32, y + size*0.51_f32)
-          path.line_to(size*0.43_f32, y + size*0.72_f32)
-          path.line_to(size*0.80_f32, y + size*0.27_f32)
+          path.move_to(left + size*0.2_f32, y + size*0.51_f32)
+          path.line_to(left + size*0.43_f32, y + size*0.72_f32)
+          path.line_to(left + size*0.80_f32, y + size*0.27_f32)
         end
         canvas.stroke(mark, Garnet::Color::WHITE, Vector::Stroke.new(width: size * 0.13_f32))
       end
@@ -70,6 +72,7 @@ module Garnet::UI
     protected def draw(canvas, entity : Entity, width : Float32, height : Float32)
       return unless width > 0 && height > 0
       fraction = fraction(entity)
+      fraction = 1_f32 - fraction if entity[Box].writing_direction.rtl?
       radius = {6_f32, width/2_f32, height/2_f32}.min
       center = height / 2_f32
       rail = Vector::Path.build { |path| path.round_rect(0_f32, center - radius/3_f32, width, radius*2/3_f32, radius/3_f32) }
@@ -110,7 +113,11 @@ module Garnet::UI
         state.on(kind) do |event|
           point = event.local_position
           if state.pressed? && point && event.target_width > 0
-            fraction = point[0] / event.target_width
+            box = node[Box]
+            width = event.target_width - box.insets.horizontal
+            next unless width > 0
+            fraction = (point[0] - box.insets.left) / width
+            fraction = 1_f32 - fraction if box.writing_direction.rtl?
             event.defer { control.set_fraction(node, fraction) }
           end
         end

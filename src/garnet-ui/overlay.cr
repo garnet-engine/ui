@@ -19,9 +19,9 @@ module Garnet::UI
       raise ArgumentError.new("Anchor gap must be finite and nonnegative") unless gap.finite? && gap >= 0
     end
 
-    protected def place(target : Layout::Rect, box : Layout::Rect, width : Float32, height : Float32) : Layout::Rect
+    protected def place(target : Layout::Rect, box : Layout::Rect, width : Float32, height : Float32, rtl = false) : Layout::Rect
       if side.top? || side.bottom?
-        x = aligned(target.x, target.width, box.width)
+        x = aligned(target.x, target.width, box.width, rtl)
         before = target.y - gap - box.height
         after = target.y + target.height + gap
         y = choose(before, after, box.height, height, side.top?)
@@ -35,11 +35,11 @@ module Garnet::UI
         y.clamp(0_f32, {height - box.height, 0_f32}.max), box.width, box.height)
     end
 
-    private def aligned(start, span, size) : Float32
+    private def aligned(start, span, size, reverse = false) : Float32
       case align
-      in .start?  then start
+      in .start?  then reverse ? start + span - size : start
       in .center? then start + (span - size) / 2
-      in .end?    then start + span - size
+      in .end?    then reverse ? start : start + span - size
       end
     end
 
@@ -136,7 +136,7 @@ module Garnet::UI
     # Root-level portals use the same solved layout and transforms as routing.
     private EMPTY_HIDDEN_OVERLAYS = Set(Entity).new
 
-    private def place_overlays(boxes : Hash(Entity, Layout::Rect), width : Float32, height : Float32) : Tuple(Hash(Entity, Layout::Rect), Set(Entity))
+    private def place_overlays(boxes : Hash(Entity, Layout::Rect), width : Float32, height : Float32, writing_direction : Layout::WritingDirection) : Tuple(Hash(Entity, Layout::Rect), Set(Entity))
       notice_or_center : Array(Entity)? = nil
       has_anchor = false
       boxes.each_key do |node|
@@ -199,7 +199,14 @@ module Garnet::UI
             left, right = corners.map(&.[0]).minmax
             top, bottom = corners.map(&.[1]).minmax
             bounds = Layout::Rect.new(left, top, right - left, bottom - top)
-            box = anchor.place(bounds, box, width, height)
+            # The anchor can be in a different writing direction from the
+            # root portal. Resolve its current style before publishing boxes.
+            owner = anchor.target
+            while !owner[Style].layout.writing_direction && (ancestor = parents[owner]?)
+              owner = ancestor
+            end
+            direction = owner[Style].layout.writing_direction || writing_direction
+            box = anchor.place(bounds, box, width, height, direction.rtl?)
             boxes[node] = box
             hidden.add(node) if hidden.includes?(anchor.target) || !anchor.target[Style].visible? || !anchor.target[Style].layout.display?
           else
@@ -232,7 +239,7 @@ module Garnet::UI
         bottom = edge if edge > bottom
       end
       return 0_f32 unless has_child
-      inset = node[Style]?.try { |style| style.layout.padding + style.layout.border } || 0_f32
+      inset = node[Style]?.try { |style| (style.layout.padding_bottom || style.layout.padding) + style.layout.border } || 0_f32
       {bottom + inset - boxes[node].height, 0_f32}.max
     end
   end

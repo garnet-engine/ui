@@ -14,7 +14,8 @@ module Garnet::UI
       return unless width > 0 && height > 0
       amount = fraction(entity) * width
       if amount > 0
-        path = Vector::Path.build { |pen| pen.round_rect(0_f32, 0_f32, amount, height, height / 2) }
+        x = entity[Box].writing_direction.rtl? ? width - amount : 0_f32
+        path = Vector::Path.build { |pen| pen.round_rect(x, 0_f32, amount, height, height / 2) }
         canvas.fill(path, theme.resolve(entity[Foreground]?.try(&.color) || :primary))
       end
     end
