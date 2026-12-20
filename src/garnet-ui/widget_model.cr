@@ -12,8 +12,8 @@ module Garnet::UI::Declarative
     def initialize(@strict = false)
     end
 
-    def wire(node : Entity, spec : NodeSpec, ctx : MountContext) : Nil
-      if @strict && (action = spec.action) && !commands.includes?(action)
+    def wire(node : Entity, spec : NodeSpec, ctx : MountContext, *, commands_checked = false) : Nil
+      if @strict && !commands_checked && (action = spec.action) && !commands.includes?(action)
         raise ArgumentError.new("Unknown command '#{action}' on #{spec.id}")
       end
       condition(spec, "bind_visible") { |target| UI.bind(node, Bind.compute(Shown) { target.read }) }

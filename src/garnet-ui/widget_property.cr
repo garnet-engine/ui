@@ -13,7 +13,7 @@ module Garnet::UI::Declarative
     # These keys are consumed by the document even on project controls.
     # Existing common fields can still be exposed with Catalog.register's fields.
     private RESERVED = %w[id type children style class sizes states motion test_id text markup locale_key
-      component props slot slots overrides variant bind action value options role accessible_name focus initial_focus start
+      component props slot slots overrides variant bind action arguments value options role accessible_name focus initial_focus start
       bind_motion bind_enabled bind_selected bind_visible bind_divisor tooltip navigate format modal
       transition_ms row_height divisor checked multiline drop_collection]
 

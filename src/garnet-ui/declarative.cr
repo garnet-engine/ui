@@ -471,7 +471,7 @@ module Garnet::UI
       # Instantiates the declarative tree into live `Garnet::Entity` widgets
       # wired with value bindings, localization, theme tokens, and action handlers.
       def instantiate(context : MountContext) : Tuple(Entity, Scope)
-        validate_bindings!(context) if @model_name
+        validate_bindings!(context)
         scope = Scope.new
         pending = [] of Tuple(Entity, NodeSpec)
         root_entity = build_node(@root, context, scope, pending, {} of String => Entity)
@@ -502,7 +502,7 @@ module Garnet::UI
         nodes[spec.id] = entity
         entity << Navigation.new(ScreenStack.new(spec, children, nodes)) if spec.type == "stack"
         # State paint must observe this frame's selection and enabled values.
-        ctx.model.wire(entity, spec, ctx)
+        ctx.model.wire(entity, spec, ctx, commands_checked: !!@model_name)
         decorate(entity, spec, ctx, scope)
         if clip = spec.motion
           flag = spec.attributes["bind_motion"]?.try { |key| ctx.model.flags[key.as_s]? }
@@ -560,7 +560,9 @@ module Garnet::UI
         if (bind_key = spec.bind) && (target = ctx.values[bind_key]?)
           entity << Bind.new(Apply(String).new(target) { |node, value| node << Caption.new(caption(spec, ctx, value)) })
         end
-        if (action = spec.action) && (handler = ctx.on_action)
+        if route = command_route(spec, ctx)
+          entity[Interactive].state.on(:click) { |_| route.call(nil) }
+        elsif (action = spec.action) && (handler = ctx.on_action)
           entity[Interactive].state.on(EventKind::Click) { |_| handler.call(action) }
         end
         attach_drop(entity, spec, ctx) if spec.attributes["drop_collection"]?

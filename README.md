@@ -1043,6 +1043,37 @@ the actual targets too. A screen with a named model enforces these checks
 before creating widgets, even when the legacy strict flag is off.
 Screens without a model retain their existing behavior.
 
+### Typed game commands
+
+Declare the routing key and scalar arguments in shared startup code. Bind
+the actual handler on each game model, before mounting the screen.
+
+```crystal
+alias D = Garnet::UI::Declarative
+buy = D::CommandDefinition.new("Shop.buy", [
+  D::WidgetProperty.integer("quantity", 1, minimum: 1, maximum: 5),
+  D::WidgetProperty.boolean("gift", false),
+])
+D::ModelSchema.register("shop", {} of String => String, definitions: {"Buy" => buy})
+
+model = D::Model.new
+model.handle("Shop.buy") do |event|
+  shop.buy(event.arguments["quantity"].as_i, event.arguments["gift"].as_bool)
+end
+```
+
+Use `"model": "shop"` on the document and pass `model:` to the mount context.
+A button with `"action": "Buy", "arguments": {"quantity": 3}` sends three
+items with the default gift flag. Each activation supplies a fresh argument
+map, the action, destination, source widget ID and optional item ID. Collections
+and drops supply stable IDs. Virtual lists supply the index as a string.
+These commands bypass the string callbacks. Names declared in the original
+commands array still use those callbacks and cannot take arguments.
+
+`validate_bindings!` checks names, types, choices and bounds. Mounting also
+checks that a handler exists for each used destination. Multiple commands
+can share a destination. Register its handler only once per model.
+
 ### Component inputs
 
 Declare public inputs beside a component's `root`. An instance can then set
