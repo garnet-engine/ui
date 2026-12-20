@@ -1,4 +1,5 @@
 require "./command_definition"
+require "./settings_form"
 
 module Garnet::UI::Declarative
   # Projects register their model once in shared startup code. A schema
@@ -14,12 +15,16 @@ module Garnet::UI::Declarative
     getter collections : Hash(String, CollectionSchema)
     getter commands : Array(String)
     getter definitions : Hash(String, CommandDefinition)
+    getter form : FormDefinition?
     getter scenarios : Hash(String, Samples)
 
     def self.register(name : String, fields : Hash(String, String), commands = [] of String,
-                      *, definitions = {} of String => CommandDefinition, scenarios = {} of String => Samples, collections = {} of String => CollectionSchema) : ModelSchema
+                      *, form : FormDefinition? = nil, definitions = {} of String => CommandDefinition, scenarios = {} of String => Samples, collections = {} of String => CollectionSchema) : ModelSchema
       raise ArgumentError.new("Duplicate or blank UI model '#{name}'") if name.blank? || @@schemas.has_key?(name)
-      @@schemas[name] = new(name, fields.dup, commands + definitions.keys, scenarios.clone, collections.dup, definitions.dup)
+      types = fields.dup
+      routes = definitions.dup
+      form.try(&.expose(types, routes))
+      @@schemas[name] = new(name, types, commands + routes.keys, scenarios.clone, collections.dup, routes, form)
     end
 
     def self.find(name : String?) : ModelSchema?
@@ -34,7 +39,7 @@ module Garnet::UI::Declarative
       @@schemas.values
     end
 
-    private def initialize(@name, @fields, @commands, @scenarios, @collections, @definitions)
+    private def initialize(@name, @fields, @commands, @scenarios, @collections, @definitions, @form)
       fields.each do |key, kind|
         raise ArgumentError.new("Invalid field '#{key}' of type '#{kind}'") if key.blank? || !KINDS.includes?(kind)
       end
@@ -54,7 +59,14 @@ module Garnet::UI::Declarative
     end
 
     def valid_sample?(key, sample)
-      ModelSchema.valid_value?(fields[key]?, sample)
+      return false unless ModelSchema.valid_value?(fields[key]?, sample)
+      if form = @form
+        return false if FormDefinition::STATUS.has_key?(key)
+        form.sample(key, sample)
+      end
+      true
+    rescue ArgumentError
+      false
     end
 
     def self.valid_value?(kind, sample)
@@ -91,6 +103,7 @@ module Garnet::UI::Declarative
       check_properties(node, issues)
       inspect_fields(node, issues, context, row)
       inspect_command(node, issues, context)
+      @form.try(&.inspect_binding(node, issues))
       row = inspect_collection(node, issues, context) if node.type == "collection"
       node.children.each { |child| inspect_node(child, issues, context, row) }
     end

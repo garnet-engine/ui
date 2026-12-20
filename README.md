@@ -1074,6 +1074,46 @@ commands array still use those callbacks and cannot take arguments.
 checks that a handler exists for each used destination. Multiple commands
 can share a destination. Register its handler only once per model.
 
+### Reversible settings
+
+Use a `FormDefinition` for controls that share an Apply button. See
+[`examples/settings_form.cr`](examples/settings_form.cr) and the matching
+[`settings.ui.json`](examples/settings.ui.json) for a two-tab settings screen
+with a confirmation dialog. Register the model once in shared startup.
+
+```crystal
+alias D = Garnet::UI::Declarative
+form = D::FormDefinition.new([
+  D::WidgetProperty.text("player", "Koa"),
+  D::WidgetProperty.boolean("music", true),
+  D::WidgetProperty.number("volume", 0.6, minimum: 0, maximum: 1),
+]) do |draft|
+  "Enter a player name." if draft["player"].as_s.blank?
+end
+D::ModelSchema.register("settings", {} of String => String, form: form)
+```
+
+Bind a fresh mount context before instantiating the document in the game.
+Supply saved values as a `Hash(String, JSON::Any)`. Missing fields use their
+defaults. The validator also runs in Workshop, so keep it free of side effects.
+
+```crystal
+session = form.bind(ctx, saved) do |snapshot|
+  settings_store.save(snapshot) ? nil : "Could not save. Try again."
+end
+```
+
+Bind controls to field names. Choices use zero-based indices in controls
+and scenarios, and the declared strings in saved values. Use `form.valid`
+and `form.dirty` to show feedback, `form.can_apply` to enable Apply, and
+`form.error` for validation or save errors. These four targets are read-only.
+
+The `Apply` action calls the save block once for a changed, valid draft.
+Persist the whole snapshot together. Returning `nil` accepts it as the new
+baseline. Returning an error string keeps the draft and prevents navigation
+so the player can retry. `Cancel` restores the latest accepted values.
+Game code can also call `session.apply` and `session.cancel` directly.
+
 ### Component inputs
 
 Declare public inputs beside a component's `root`. An instance can then set

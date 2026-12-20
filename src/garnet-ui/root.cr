@@ -610,6 +610,9 @@ module Garnet::UI
             label = semantics.label || entity[Caption]?.try(&.label.text) || entity[RichCaption]?.try(&.label.plain_text)
             focused = region.interaction.try(&.focused?) || false
             value = edit.try(&.buffer.text) || entity[TextInputHost]?.try(&.handler.value_text) || entity[KeyInputHost]?.try(&.handler.value_text) || selected.try(&.value(entity)) || range.try(&.value(entity).to_s) || progress.try(&.value(entity))
+            if semantics.role.tab? && (checked = entity[Checked]?)
+              value = checked.value ? "On" : "Off"
+            end
             accessibility << AccessibilityNode.new(entity, semantics.role, label, value, bounds, enabled, focused, semantics.test_id)
           end
           scroll = entity[Scroll]?

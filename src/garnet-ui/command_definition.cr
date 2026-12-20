@@ -34,7 +34,7 @@ module Garnet::UI::Declarative
   end
 
   record CommandEvent, action : String, source : String, destination : String,
-    arguments : Hash(String, JSON::Any), item_id : String? = nil
+    arguments : Hash(String, JSON::Any), item_id : String? = nil, activation : Event? = nil
 
   class Model
     @handlers = {} of String => Proc(CommandEvent, Nil)
@@ -58,13 +58,13 @@ module Garnet::UI::Declarative
   class Document
     # Resolve routing at mount. Only the row identity can change during
     # recycling. Each activation owns its scalar argument map.
-    private def command_route(spec, ctx) : Proc(String?, Nil)?
+    private def command_route(spec, ctx) : Proc(String?, Event, Nil)?
       action = spec.action || return
       definition = ModelSchema.find(@model_name).try(&.definitions[action]?) || return
       destination = definition.destination
       handler = ctx.model.handler(destination) || raise ArgumentError.new("Missing handler '#{destination}'")
       values = definition.resolve(spec)
-      ->(item_id : String?) { handler.call(CommandEvent.new(action, spec.id, destination, values.dup, item_id)) }
+      ->(item_id : String?, event : Event) { handler.call(CommandEvent.new(action, spec.id, destination, values.dup, item_id, event)) }
     end
   end
 end
