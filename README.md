@@ -832,6 +832,61 @@ controls. The [designer specs](spec/designer_spec.cr) exercise each control.
   theme dependencies. Use `role`, `accessible_name`, `tooltip` and `test_id`
   to expose controls to players and automation.
 
+### Virtual collections
+
+Use a `collection` for records with stable IDs. Its children form one cell.
+A cell can contain a reusable component instance. A plain `list` still
+accepts strings and reports an index. A collection reports the item ID.
+
+```crystal
+alias D = Garnet::UI::Declarative
+samples = [D::Item.new("rope", {"name" => "Rope", "quantity" => "2"})]
+cargo = D::CollectionSchema.new({"name" => "text", "quantity" => "number"}, samples)
+D::ModelSchema.register("boat", {"query" => "text"}, ["Equip"], collections: {"cargo" => cargo})
+```
+
+At runtime, set `context.model.collections["cargo"] = cargo.create(items)`,
+supply the text target for `query`, and include `Equip` in the model's
+commands. Pass `on_item` to the mount context to receive the command and
+item ID as separate strings. Otherwise `on_action` receives
+`command:item-id`. Set `test_id` on the collection to prefix each cell's
+stable test ID, or use its widget ID as the default prefix.
+For example, a button with test ID `use` in cell `hold.pearl` becomes
+`hold.pearl.use`. Its command receives the same item ID as the cell.
+Item fields are read-only. Use commands to update game data and replace
+the snapshot. Keep popups, tooltips and nested collections outside the
+recycled cell, for example on an adjacent details panel.
+
+```json
+{
+  "id": "hold", "type": "collection", "bind": "cargo",
+  "bind_filter": "query", "action": "Equip", "columns": 2,
+  "row_height": 52, "sort_by": "quantity", "descending": true,
+  "style": {"height": 260},
+  "children": [
+    {"type": "label", "id": "title", "bind": "item.name"},
+    {"type": "label", "id": "count", "bind": "item.quantity", "format": "Qty {:.0f}"}
+  ]
+}
+```
+
+- Records use the same string representation as preview samples and
+  validate text, number, boolean and texture fields. The runtime exposes
+  typed targets under `item.`, plus `item.id` and `item.selected`.
+- Call `replace` with a new array after editing data. Replacement checks
+  all records before updating the view. Mutating the array in place would
+  bypass validation and revision tracking. Filtering and sorting preserve
+  selection. Removing the selected ID clears it.
+- Supply an optional height in points as the third argument to `Item.new`.
+  Each grid row uses its tallest cell. Use one to sixteen columns.
+  Directional navigation scrolls to the requested item.
+- Set `draggable` on a collection and `drop_collection` to its binding
+  name on a button with an action. A drop sends that action with the
+  dragged item ID. A regular button press uses the usual action handler.
+- Set the collection's `state` to `:loading` or `:error` while waiting for
+  data. Replacement sets it back to `:ready`. Use `loading_text`,
+  `error_text` and `empty_text` to customize the messages.
+
 ### Shared screen models
 
 Register a model in a source file required by **both** the project editor

@@ -42,14 +42,13 @@ module Garnet::UI
     # :nodoc:
     class State
       getter slots = [] of Entity
-      property count = -1
-      property pad = -1_f32
+      property extent = -1_f32
     end
 
     @state = State.new
 
     def initialize(@extent : Entity, @count : Proc(Int32), @row_height : Float32, @initial : Int32,
-                   @build : Proc(Entity, Entity))
+                   @build : Proc(Entity, Entity), @offsets : Proc(Array(Float32))? = nil)
     end
 
     # The slot rows, in order; each shows the row in its `RowIndex`.
@@ -60,38 +59,47 @@ module Garnet::UI
     protected def update(list : Entity, position : ScrollPosition) : Nil
       count = {@count.call, 0}.max
       pad = list[Style]?.try(&.layout.padding) || 0_f32
-      extent = count * @row_height + pad
-      if count != @state.count || pad != @state.pad
-        @state.count = count
-        @state.pad = pad
+      offsets = @offsets.try(&.call)
+      extent = (offsets ? offsets.last : count * @row_height) + pad
+      if extent != @state.extent
+        @state.extent = extent
         @extent << @extent[Style].with_layout(@extent[Style].layout.with_height(Layout::Length.points(extent)))
       end
       box = list[Box]?.try(&.rect)
       height = box.try(&.height) || 0_f32
       width = box.try(&.width) || 0_f32
-      wanted = if height > 0
-                 ((height + (pad > 0_f32 ? pad : 0_f32)) / @row_height).ceil.to_i32 + 1
-               else
-                 @initial
-               end
+      top = (position.offset.clamp(0_f32, {extent + pad - height, 0_f32}.max) - pad).clamp(0_f32, extent)
+      first, wanted = visible_range(offsets, top, height, pad, count)
       while @state.slots.size < wanted
         list << slot(list, @state.slots.size)
       end
-      total_extent = extent + pad
-      offset = position.offset.clamp(0_f32, {total_extent - height, 0_f32}.max)
-      first = {((offset - pad) / @row_height).floor.to_i32, 0}.max
+      place(first, count, pad, width, offsets)
+    end
+
+    private def visible_range(offsets, top, height, pad, count)
+      if offsets
+        first = (offsets.bsearch_index { |y| y > top } || offsets.size) - 1
+        last = offsets.bsearch_index { |y| y >= top + height } || count
+        return {first, height > 0 ? {last - first + 1, count}.min : {@initial, count}.min}
+      end
+      wanted = height > 0 ? ((height + {pad, 0_f32}.max) / @row_height).ceil.to_i32 + 1 : @initial
+      {(top / @row_height).floor.to_i32, wanted}
+    end
+
+    private def place(first, count, pad, width, offsets)
       slot_width = pad > 0_f32 && width > pad * 2_f32 ? Layout::Length.points(width - pad * 2_f32) : Layout::Length.percent(100_f32)
       @state.slots.each_with_index do |row, index|
         value = first + index
         style = row[Style]
         if value < count
-          target_y = pad + value * @row_height
+          target_y = pad + (offsets ? offsets[value] : value * @row_height)
+          row_height = offsets ? offsets[value + 1] - offsets[value] : @row_height
           if value != row[RowIndex].value || !style.layout.display? ||
-             style.layout.x != pad || style.layout.y != target_y || style.layout.width != slot_width
+             style.layout.x != pad || style.layout.y != target_y || style.layout.width != slot_width || style.layout.height != Layout::Length.points(row_height)
             row << Style.new(
               layout: Layout::Style.new(
                 width: slot_width,
-                height: Layout::Length.points(@row_height),
+                height: Layout::Length.points(row_height),
                 absolute: true,
                 x: pad,
                 y: target_y,
@@ -588,13 +596,13 @@ module Garnet::UI
     def self.virtual_list(count : Proc(Int32), row_height : Float32, *,
                           layout : Layout::Style = Layout::Style.new(grow: 1_f32, min_height: 0_f32,
                             basis: Layout::Length.points(0_f32)),
-                          initial : Int32 = 16, &build : Entity -> Entity) : Entity
+                          initial : Int32 = 16, offsets : Proc(Array(Float32))? = nil, &build : Entity -> Entity) : Entity
       raise ArgumentError.new("Virtual list rows need a positive finite height") unless row_height.finite? && row_height > 0
       raise ArgumentError.new("A virtual list starts with at least one slot") unless initial > 0
       root = scroll_view(layout)
       extent = panel(Style.new(layout: Layout::Style.new(height: Layout::Length.points(0_f32), shrink: 0_f32)))
       root << extent
-      root << LiveRows.new(extent, count, row_height, initial, build)
+      root << LiveRows.new(extent, count, row_height, initial, build, offsets)
       root
     end
 

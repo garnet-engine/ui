@@ -9,13 +9,14 @@ module Garnet::UI::Declarative
 
     getter name : String
     getter fields : Hash(String, String)
+    getter collections : Hash(String, CollectionSchema)
     getter commands : Array(String)
     getter scenarios : Hash(String, Samples)
 
     def self.register(name : String, fields : Hash(String, String), commands = [] of String,
-                      *, scenarios = {} of String => Samples) : ModelSchema
+                      *, scenarios = {} of String => Samples, collections = {} of String => CollectionSchema) : ModelSchema
       raise ArgumentError.new("Duplicate or blank UI model '#{name}'") if name.blank? || @@schemas.has_key?(name)
-      @@schemas[name] = new(name, fields.dup, commands.dup, scenarios.clone)
+      @@schemas[name] = new(name, fields.dup, commands.dup, scenarios.clone, collections.dup)
     end
 
     def self.find(name : String?) : ModelSchema?
@@ -30,9 +31,13 @@ module Garnet::UI::Declarative
       @@schemas.values
     end
 
-    private def initialize(@name, @fields, @commands, @scenarios)
+    private def initialize(@name, @fields, @commands, @scenarios, @collections)
       fields.each do |key, kind|
         raise ArgumentError.new("Invalid field '#{key}' of type '#{kind}'") if key.blank? || !KINDS.includes?(kind)
+      end
+      collections.each_key do |key|
+        raise ArgumentError.new("Invalid or duplicate collection '#{key}'") if key.blank? || fields.has_key?(key)
+        fields[key] = "collection"
       end
       if commands.any?(&.blank?) || commands.uniq.size != commands.size
         raise ArgumentError.new("Invalid commands for #{name}")
@@ -46,11 +51,16 @@ module Garnet::UI::Declarative
     end
 
     def valid_sample?(key, sample)
-      case fields[key]?
+      ModelSchema.valid_value?(fields[key]?, sample)
+    end
+
+    def self.valid_value?(kind, sample)
+      case kind
       when "number"       then !!sample.to_f32?.try(&.finite?)
       when "boolean"      then sample.in?("true", "false", "1", "0", "on", "off")
       when "choice"       then !!sample.to_i?.try(&.>= 0)
       when "texture"      then !sample.blank?
+      when "collection"   then sample.in?("empty", "loading", "error", "1000")
       when "list", "text" then true
       else                     false
       end
@@ -60,10 +70,13 @@ module Garnet::UI::Declarative
     def self.kinds_for(kind, key)
       return ["boolean"] if key.in?("bind_selected", "bind_enabled", "bind_visible")
       return ["number"] if key == "bind_divisor"
+      return ["text"] if key == "bind_filter"
+      return ["collection"] if key == "drop_collection"
       case kind
       when "slider", "progress"            then ["number"]
       when "switch", "checkbox"            then ["boolean"]
       when "tabs", "select", "radio_group" then ["choice"]
+      when "collection"                    then ["collection"]
       when "list"                          then ["list"]
       when "image"                         then ["texture"]
       when "button", "label"               then %w[text number]
@@ -71,7 +84,28 @@ module Garnet::UI::Declarative
       end
     end
 
-    def inspect_node(node : NodeSpec, issues : Issues, context : MountContext?) : Nil
+    def inspect_node(node : NodeSpec, issues : Issues, context : MountContext?, row : Hash(String, String)? = nil) : Nil
+      check_properties(node, issues)
+      inspect_fields(node, issues, context, row)
+      inspect_command(node, issues, context)
+      row = inspect_collection(node, issues, context) if node.type == "collection"
+      node.children.each { |child| inspect_node(child, issues, context, row) }
+    end
+
+    private def inspect_collection(node, issues, context)
+      key = node.bind || ""
+      definition = collections[key]?
+      issues << {node.id, "Choose a collection source"} if key.empty?
+      if field = node.attributes["sort_by"]?.try(&.as_s)
+        issues << {node.id, "Unknown sort field '#{field}'"} unless definition.try(&.fields.has_key?(field))
+      end
+      if actual = context.try(&.model.collections[key]?)
+        issues << {node.id, "Incompatible collection '#{key}'"} unless definition.try(&.fields) == actual.schema.fields
+      end
+      definition.try(&.bindings) || {} of String => String
+    end
+
+    private def check_properties(node, issues)
       fields = Catalog.lookup(node.type).fields
       node.attributes.each_key do |key|
         next unless key.starts_with?("bind_") || key.in?("bind", "action")
@@ -81,28 +115,29 @@ module Garnet::UI::Declarative
           issues << {node.id, "A bound maximum also needs a bound value"}
         end
       end
-      inspect_fields(node, issues, context)
-      inspect_command(node, issues, context)
-      node.children.each { |child| inspect_node(child, issues, context) }
     end
 
-    private def inspect_fields(node, issues, context)
-      %w[bind bind_visible bind_enabled bind_selected bind_divisor].each do |key|
+    private def inspect_fields(node, issues, context, row)
+      %w[bind bind_visible bind_enabled bind_selected bind_divisor bind_filter drop_collection].each do |key|
         path = key == "bind" ? node.bind : node.attributes[key]?.try(&.as_s)
         next unless path
         expected = ModelSchema.kinds_for(node.type, key)
-        kind = fields[path]?
+        scoped = row && path.starts_with?("item.")
+        kind = scoped ? row.try(&.[path]?) : fields[path]?
         if !kind
           issues << {node.id, "Unknown #{name} field '#{path}' for #{key}"}
         elsif !expected.includes?(kind)
           issues << {node.id, "#{key} needs #{expected.join(" or ")}, '#{path}' is #{kind}"}
-        elsif context && !available?(context, path, kind)
+        elsif context && !scoped && !available?(context, path, kind)
           issues << {node.id, "Missing #{kind} target '#{path}' for #{key}"}
         end
       end
     end
 
     private def inspect_command(node, issues, context)
+      if node.attributes["drop_collection"]? && !node.action
+        issues << {node.id, "A drop target needs a command"}
+      end
       if action = node.action
         if !commands.includes?(action) || (context && !context.model.commands.includes?(action))
           issues << {node.id, "Unknown command '#{action}' in #{name}"}
@@ -112,11 +147,12 @@ module Garnet::UI::Declarative
 
     private def available?(ctx, key, kind)
       case kind
-      when "number"  then ctx.model.numbers.has_key?(key) && !ctx.values.has_key?(key)
-      when "boolean" then ctx.model.flags.has_key?(key)
-      when "choice"  then ctx.model.choices.has_key?(key)
-      when "list"    then ctx.model.lists.has_key?(key)
-      else                ctx.values.has_key?(key)
+      when "number"     then ctx.model.numbers.has_key?(key) && !ctx.values.has_key?(key)
+      when "boolean"    then ctx.model.flags.has_key?(key)
+      when "choice"     then ctx.model.choices.has_key?(key)
+      when "collection" then ctx.model.collections.has_key?(key)
+      when "list"       then ctx.model.lists.has_key?(key)
+      else                   ctx.values.has_key?(key)
       end
     end
   end

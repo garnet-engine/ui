@@ -1,6 +1,15 @@
 require "garnet-input"
 
 module Garnet::UI
+  # A virtual control can reveal a destination while handling directional
+  # navigation. The router resolves its stable ID in the next laid-out frame.
+  struct FocusReveal < Garnet::Component
+    getter reveal : Proc(FocusDirection, String?)
+
+    def initialize(&@reveal : FocusDirection -> String?)
+    end
+  end
+
   enum EventKind
     HoverEnter
     HoverLeave
@@ -348,6 +357,7 @@ module Garnet::UI
     @captures = {} of Garnet::Input::MouseButton => Region
     @focused : Region?
     @focused_ids = [] of String
+    @reveal_id : String?
     @modal_history = [] of Tuple(Entity, Entity?, Array(String))
     @known = Set(Interaction).new
     @x = 0_f32
@@ -593,6 +603,10 @@ module Garnet::UI
           @focused_ids.clear
         else
           @focused_ids = focus_ids_for(@focused)
+        end
+        if id = @reveal_id
+          @reveal_id = nil
+          region_for_focus_id(frame, id).try { |target| focus(target) }
         end
         requested = frame.eligible_interactive_regions.find do |region|
           region.entity[RequestFocus]? && frame.valid?(region) && region.interaction.not_nil!.focusable?
@@ -900,6 +914,13 @@ module Garnet::UI
             focus(neighbor)
             changed = true
             next
+          end
+          if reveal = @focused.try { |region| region.entity[FocusReveal]? }
+            if id = reveal.reveal.call(direction)
+              @reveal_id = id
+              changed = true
+              next
+            end
           end
           candidates = frame.entries.select { |region| frame.valid?(region) && region.interaction.not_nil!.focusable? && frame.visible_bounds(region) }
           target = if focused = @focused
