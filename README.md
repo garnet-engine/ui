@@ -145,6 +145,15 @@ recorded output. The shared layout solver and text measurement run in
 GPU execution. Reusing the trace resets its counters and leaves earlier
 entry snapshots intact. Ordinary layout calls skip the timing probes.
 
+On bound widgets, `entry.bindings` lists each binding in execution order.
+Each sample contains its label, duration and whether the binding reported
+an update. That duration is part of `sync`. It includes target reads and
+updates performed by the binding, even when a read finds no change.
+Declarative controls use property and field names. For a custom binding,
+use a static label such as `Bind.text { score.to_s }.named("Score")`
+before combining it with other bindings. Unnamed bindings use their
+position. The trace retains no target or bound value.
+
 Hosts can compare `Router#idle_input_key` alongside scene and layout revisions
 to skip drawing an unchanged frame, even while a built-in text field has
 focus. The key tracks selection, preedit, text and routed events. A `nil`

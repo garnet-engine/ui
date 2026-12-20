@@ -11,7 +11,7 @@ module Garnet::UI::Declarative
         if (key = spec.bind) && (target = ctx.values[key]?)
           UI.bind(node, Bind.new(Apply(String).new(target) do |image, name|
             set_image(image, spec, ctx, ctx.textures[name]? || fallback)
-          end))
+          end).named("Image · #{key}"))
         else
           set_image(node, spec, ctx, fallback)
         end

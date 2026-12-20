@@ -530,7 +530,7 @@ module Garnet::UI
         style = spec.style.to_ui_style(ctx.theme)
         if (bind_key = spec.bind) && (target = ctx.values[bind_key]?)
           entity = Widgets.label(caption(spec, ctx, target.read), style)
-          entity << Bind.value(LabelText, target)
+          entity << Bind.value(LabelText, target).named("Text · #{bind_key}")
           return entity
         end
         Widgets.label(caption(spec, ctx, ctx.resolve_text(spec)), style)
@@ -548,7 +548,7 @@ module Garnet::UI
                    Widgets.rich_text(make_label.call(ctx.resolve_text(spec)), style)
                  end
         if (bind_key = spec.bind) && (target = ctx.values[bind_key]?)
-          entity << Bind.new(Apply(String).new(target) { |node, value| node << RichCaption.new(make_label.call(value), on_action) })
+          entity << Bind.new(Apply(String).new(target) { |node, value| node << RichCaption.new(make_label.call(value), on_action) }).named("Text · #{bind_key}")
         end
         entity
       end
@@ -559,7 +559,7 @@ module Garnet::UI
         label = text.empty? && !spec.bind ? nil : caption(spec, ctx, text)
         entity = Widgets.button(label, style)
         if (bind_key = spec.bind) && (target = ctx.values[bind_key]?)
-          entity << Bind.new(Apply(String).new(target) { |node, value| node << Caption.new(caption(spec, ctx, value)) })
+          entity << Bind.new(Apply(String).new(target) { |node, value| node << Caption.new(caption(spec, ctx, value)) }).named("Text · #{bind_key}")
         end
         if route = command_route(spec, ctx)
           entity[Interactive].state.on(:click) { |event| route.call(nil, event) }
@@ -576,9 +576,10 @@ module Garnet::UI
         color = spec.attributes["warning_color"]?.try(&.as_s) || "destructive"
         warning = Foreground.new(spec.style.resolve_color(color, theme))
         normal = entity[Foreground]? || Foreground.new(:primary)
-        UI.bind(entity, Bind.apply(-> { entity[Amount].value < limit }) do |node, low|
+        binding = Bind.apply(-> { entity[Amount].value < limit }) do |node, low|
           node << (low ? warning : normal)
-        end)
+        end
+        UI.bind(entity, binding.named("Warning color"))
       end
 
       private def build_progress(spec : NodeSpec, ctx : MountContext) : Entity
