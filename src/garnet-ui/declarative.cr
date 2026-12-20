@@ -2,6 +2,7 @@ require "./widget_flow"
 require "./widget_templates"
 require "./widget_catalog"
 require "./widget_mount"
+require "./model_schema"
 
 module Garnet::UI
   # Versioned `.theme.json` (`garnet-theme-v1`) design-token document.
@@ -434,7 +435,9 @@ module Garnet::UI
       getter theme_path : String?
       getter root : NodeSpec
 
-      def initialize(@root : NodeSpec, @theme_path : String? = nil)
+      getter model_name : String?
+
+      def initialize(@root : NodeSpec, @theme_path : String? = nil, @model_name : String? = nil)
       end
 
       def self.from_json(json : String, *, size_class : String? = nil) : self
@@ -446,12 +449,13 @@ module Garnet::UI
         schema = h["schema"]?.try(&.as_s?)
         raise ArgumentError.new("Expected schema #{SCHEMA}") unless schema == SCHEMA
         root_any = h["root"]? || raise ArgumentError.new("UI document missing 'root'")
-        new(NodeSpec.from_any(Templates.new(any, size_class).resolve(root_any)), h["theme"]?.try(&.as_s?))
+        new(NodeSpec.from_any(Templates.new(any, size_class).resolve(root_any)), h["theme"]?.try(&.as_s?), h["model"]?.try(&.as_s))
       end
 
       # Instantiates the declarative tree into live `Garnet::Entity` widgets
       # wired with value bindings, localization, theme tokens, and action handlers.
       def instantiate(context : MountContext) : Tuple(Entity, Scope)
+        validate_bindings!(context) if @model_name
         scope = Scope.new
         pending = [] of Tuple(Entity, NodeSpec)
         root_entity = build_node(@root, context, scope, pending, {} of String => Entity)
