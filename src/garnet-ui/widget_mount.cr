@@ -12,7 +12,8 @@ module Garnet::UI
   module Declarative
     class Document
       private def caption(spec, ctx, text)
-        Label.new(text, ctx.fonts.regular, spec.style.resolved_font_size(ctx.theme), spec.style.resolved_foreground(ctx.theme))
+        Label.new(text, spec.style.fonts(ctx).regular, spec.style.resolved_font_size(ctx.theme),
+          spec.style.resolved_foreground(ctx.theme), typography: spec.style.typography(ctx))
       end
 
       private def build_control(spec, ctx, children)

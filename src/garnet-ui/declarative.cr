@@ -527,14 +527,12 @@ module Garnet::UI
 
       private def build_label(spec : NodeSpec, ctx : MountContext) : Entity
         style = spec.style.to_ui_style(ctx.theme)
-        size = spec.style.resolved_font_size(ctx.theme)
-        color = spec.style.resolved_foreground(ctx.theme)
         if (bind_key = spec.bind) && (target = ctx.values[bind_key]?)
-          entity = Widgets.label(Label.new(target.read, ctx.fonts.regular, size, color), style)
+          entity = Widgets.label(caption(spec, ctx, target.read), style)
           entity << Bind.value(LabelText, target)
           return entity
         end
-        Widgets.label(Label.new(ctx.resolve_text(spec), ctx.fonts.regular, size, color), style)
+        Widgets.label(caption(spec, ctx, ctx.resolve_text(spec)), style)
       end
 
       private def build_rich_text(spec : NodeSpec, ctx : MountContext) : Entity
@@ -542,7 +540,7 @@ module Garnet::UI
         size = spec.style.resolved_font_size(ctx.theme)
         color = spec.style.resolved_foreground(ctx.theme)
         on_action = ctx.on_action
-        make_label = ->(raw : String) { RichLabel.markup(raw, ctx.fonts, size, color) }
+        make_label = ->(raw : String) { RichLabel.markup(raw, spec.style.fonts(ctx), size, color, typography: spec.style.typography(ctx)) }
         entity = if on_action
                    Widgets.rich_text(make_label.call(ctx.resolve_text(spec)), style) { |target| on_action.call(target) }
                  else
@@ -556,13 +554,11 @@ module Garnet::UI
 
       private def build_button(spec : NodeSpec, ctx : MountContext) : Entity
         style = spec.style.to_ui_style(ctx.theme)
-        size = spec.style.resolved_font_size(ctx.theme)
-        color = spec.style.resolved_foreground(ctx.theme)
         text = ctx.resolve_text(spec)
-        label = text.empty? ? nil : Label.new(text, ctx.fonts.regular, size, color)
+        label = text.empty? && !spec.bind ? nil : caption(spec, ctx, text)
         entity = Widgets.button(label, style)
         if (bind_key = spec.bind) && (target = ctx.values[bind_key]?)
-          entity << Bind.new(Apply(String).new(target) { |node, value| node << Caption.new(Label.new(value, ctx.fonts.regular, size, color)) })
+          entity << Bind.new(Apply(String).new(target) { |node, value| node << Caption.new(caption(spec, ctx, value)) })
         end
         if (action = spec.action) && (handler = ctx.on_action)
           entity[Interactive].state.on(EventKind::Click) { |_| handler.call(action) }

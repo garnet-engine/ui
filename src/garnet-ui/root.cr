@@ -840,7 +840,7 @@ module Garnet::UI
       end
       if (text = entity[LabelText]?) && (caption = entity[Caption]?) && caption.label.text != text.value
         label = caption.label
-        entity << Caption.new(Label.new(text.value, label.family, label.size, label.color))
+        entity << Caption.new(label.with_text(text.value))
       end
       entity[SplitPane]?.try(&.apply(entity))
       entity[Show]?.try(&.reconcile(entity))

@@ -33,6 +33,7 @@ module Garnet::UI::Declarative
       align justify width height min_width max_width min_height max_height basis
       wrap absolute x y gap grow shrink padding padding_top padding_left padding_right padding_bottom
       margin margin_top margin_left margin_right margin_bottom border radius border_color font_size
+      text_align text_direction text_wrap line_height max_lines font_family
       background foreground visible clip enabled opacity border_left border_right border_top border_bottom]
 
     # Register project controls once at startup in both the game and Workshop.
@@ -59,6 +60,8 @@ module Garnet::UI::Declarative
 
     private def self.check_property(key, value)
       case key
+      when "text_align", "text_direction", "text_wrap", "line_height", "max_lines", "font_family"
+        check_text(key, value)
       when "wrap", "visible", "clip", "enabled", "absolute"
         value.as_bool
       when "min_width", "min_height", "max_width", "max_height", "basis", "width", "height"
@@ -69,6 +72,19 @@ module Garnet::UI::Declarative
       else
         check_alignment(key, value)
       end
+    end
+
+    private def self.check_text(key, value)
+      number = value.raw.as?(Int64 | Float64)
+      valid = case key
+              when "font_family"    then value.as_s?.try { |name| FontLibrary.fetch(name) }
+              when "text_align"     then value.as_s?.in?("start", "center", "end")
+              when "text_direction" then value.as_s?.in?("auto", "ltr", "rtl")
+              when "text_wrap"      then value.as_s?.in?("word", "break_word")
+              when "line_height"    then number && number.to_f32 > 0 && number <= 16_384
+              when "max_lines"      then number && number.in?(1..4096) && number == number.floor
+              end
+      raise ArgumentError.new("Invalid #{key}") unless valid
     end
 
     private def self.check_logical_spacing(key, value)
