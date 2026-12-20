@@ -832,6 +832,33 @@ controls. The [designer specs](spec/designer_spec.cr) exercise each control.
   theme dependencies. Use `role`, `accessible_name`, `tooltip` and `test_id`
   to expose controls to players and automation.
 
+### Shared screen models
+
+Register a model in a source file required by **both** the project editor
+and game. Choose it in Workshop's Bindings section or add
+`"model": "rpg.party"` to the screen root document.
+
+```crystal
+Garnet::UI::Declarative::ModelSchema.register(
+  "rpg.party",
+  {"name" => "text", "hp" => "number", "active" => "boolean"},
+  ["Heal"],
+  scenarios: {"Injured" => {"name" => "Nerea", "hp" => "9", "active" => "true"}})
+```
+
+The declaration supplies names and types. Continue supplying actual targets
+and commands through the mount context. Both `text` and `texture` use
+string targets, while `boolean`, `number`, `choice` and `list` use the
+corresponding typed model targets. In sample data, use zero-based indices
+for choices, asset IDs for textures and a pipe between list items.
+Scenarios are sparse preview values. They never initialize game state.
+
+`Document#binding_issues` returns all widget ID and message pairs after
+expanding components, variants and slots. Pass a mount context to check
+the actual targets too. A screen with a named model enforces these checks
+before creating widgets, even when the legacy strict flag is off.
+Screens without a model retain their existing behavior.
+
 ### Component inputs
 
 Declare public inputs beside a component's `root`. An instance can then set

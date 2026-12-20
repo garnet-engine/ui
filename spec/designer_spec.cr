@@ -376,3 +376,55 @@ describe "Component inputs" do
     expect_raises(ArgumentError, /Duplicate/) { Designer::Document.from_any(data) }
   end
 end
+
+describe "Named UI models" do
+  it "reports every broken field and command after expanding component inputs" do
+    Designer::ModelSchema.register("spec.battle", {"hp" => "number", "active" => "boolean"}, ["Strike"])
+    doc = Designer::Document.from_json(<<-JSON)
+      {"schema":"garnet-ui-v1","model":"spec.battle","components":{"member":{"root":{
+        "type":"column","id":"base","children":[
+        {"type":"progress","id":"bar","bind":"hpp","bind_divisor":"active"},
+        {"type":"button","id":"hit","bind_enabled":"hp","action":"Stirke"}]}}},
+       "root":{"id":"card","type":"instance","component":"member"}}
+      JSON
+    issues = doc.binding_issues
+    issues.map(&.[0]).sort!.should eq(%w[card/bar card/bar card/hit card/hit])
+    %w[hpp active hp Stirke].each { |key| issues.any?(&.[1].includes?(key)).should be_true }
+    expect_raises(ArgumentError, /card\/bar/) { doc.instantiate(design_context) }
+  end
+
+  it "checks game targets even when the screen references a declared name" do
+    Designer::ModelSchema.register("spec.stats", {"hp" => "number"})
+    doc = Designer::Document.from_json(%({"schema":"garnet-ui-v1","model":"spec.stats","root":{"id":"amount","type":"label","bind":"hp"}}))
+    doc.binding_issues.should be_empty
+    ctx = design_context
+    expect_raises(ArgumentError, /hp/) { doc.instantiate(ctx) }
+    ctx.model.numbers["hp"] = DUI::ComputedTarget(Float32).new { 3_f32 }
+    root, scope = doc.instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 360_f32, 90_f32)
+    root[DUI::Caption].label.text.should eq("3.0")
+  ensure
+    driver.try(&.root.close)
+    scope.try(&.close)
+  end
+
+  it "reports ignored binding properties and commands even when names exist" do
+    Designer::ModelSchema.register("spec.unsupported", {"hp" => "number", "name" => "text"}, ["Strike"])
+    doc = Designer::Document.from_json(<<-JSON)
+      {"schema":"garnet-ui-v1","model":"spec.unsupported","root":{"id":"root","type":"column","children":[
+        {"id":"box","type":"panel","bind":"name","action":"Strike"},
+        {"id":"caption","type":"label","bind_visble":"name"},
+        {"id":"bar","type":"progress","bind_divisor":"hp"}]}}
+      JSON
+    doc.binding_issues.map(&.[0]).sort!.should eq(%w[bar box box caption])
+  end
+
+  it "rejects unknown contracts and invalid scenario values" do
+    doc = Designer::Document.from_json(%({"schema":"garnet-ui-v1","model":"typo","root":{"id":"root","type":"panel"}}))
+    expect_raises(ArgumentError, /typo/) { doc.instantiate(design_context) }
+    expect_raises(ArgumentError, /health/) do
+      Designer::ModelSchema.register("spec.invalid", {"health" => "number"}, scenarios: {"Damaged" => {"health" => "many"}})
+    end
+    Designer::ModelSchema.find("spec.invalid").should be_nil
+  end
+end
