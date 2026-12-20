@@ -4,6 +4,35 @@ require "../src/garnet-ui"
 private alias TraceUI = Garnet::UI
 
 describe Garnet::UI::LayoutTrace do
+  it "measures individual binding syncs once and keeps their values out of history" do
+    panel = TraceUI::Widgets.panel(TraceUI::Style.new)
+    reads = 0
+    panel << TraceUI::Bind.text do
+      reads += 1
+      sleep 2.milliseconds
+      "unpublished draft"
+    end
+    TraceUI.bind(panel, TraceUI::Bind.compute(TraceUI::Shown) { true })
+    root = TraceUI::Root.new(panel)
+    trace = TraceUI::LayoutTrace.new
+    root.layout(120_f32, 90_f32, trace: trace)
+    entry = trace.entries.first
+    timings = entry.bindings || fail "Missing bindings"
+    timings.map(&.label).should eq(["Binding 1", "Binding 2"])
+    timings.first.duration.should be >= 1.millisecond
+    timings.sum(Time::Span.zero, &.duration).should be <= entry.sync
+    timings.first.changed.should be_true
+    entry.to_s.should_not contain("unpublished draft")
+    root.layout(120_f32, 90_f32, trace: trace)
+    next_timings = trace.entries.first.bindings || fail "Missing repeated timings"
+    next_timings.first.changed.should be_false
+    timings.first.changed.should be_true
+    root.layout(120_f32, 90_f32)
+    reads.should eq(3)
+  ensure
+    root.try(&.close)
+  end
+
   it "attributes child work once and separates solve and paint from binding sync" do
     parent = TraceUI::Widgets.panel(TraceUI::Style.new)
     parent << Garnet::Name.new("menu")

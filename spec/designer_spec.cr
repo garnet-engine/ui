@@ -327,7 +327,13 @@ describe "HUD bindings" do
     label, bar = node.children
     bar[DUI::Foreground].color.should eq(Garnet::Color.hex(0x00ff00))
     hp = 20_f32
-    driver.refresh
+    trace = DUI::LayoutTrace.new
+    driver.root.layout(240_f32, 72_f32, trace: trace)
+    timings = trace.entries.find! { |entry| entry.node.name == "bar" }.bindings || fail "Missing bar bindings"
+    timings.map(&.label).should eq(["Fill · hp / max", "Warning color"])
+    timings.map(&.changed).should eq([true, true])
+    caption = trace.entries.find! { |entry| entry.node.name == "text" }.bindings || fail "Missing caption binding"
+    caption.first.label.should eq("Text · hp")
     label[DUI::Caption].label.text.should eq("HP 20")
     bar[DUI::Amount].value.should eq(0.2_f32)
     bar[DUI::Foreground].color.should eq(Garnet::Color.hex(0xff0000))

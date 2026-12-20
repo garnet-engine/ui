@@ -9,8 +9,12 @@ module Garnet::UI
       Recorded
     end
 
+    # These intervals are already included in the widget's sync time.
+    record BindingTiming, label : String, duration : Time::Span, changed : Bool
+
     record Entry, node : DispatchTrace::Node, sync : Time::Span,
-      paint : Time::Span = Time::Span.zero, picture : Picture = Picture::Hidden do
+      paint : Time::Span = Time::Span.zero, picture : Picture = Picture::Hidden,
+      bindings : Array(BindingTiming)? = nil do
       def total : Time::Span
         sync + paint
       end
@@ -38,10 +42,10 @@ module Garnet::UI
       Start.new(Time.instant, @sync)
     end
 
-    protected def synced(entity : Entity, started : Start) : Nil
+    protected def synced(entity : Entity, started : Start, bindings : Array(BindingTiming)?) : Nil
       elapsed = (Time.instant - started.instant) - (@sync - started.nested)
       @sync += elapsed
-      @entries[entity.object_id] = Entry.new(DispatchTrace::Node.snapshot(entity), elapsed)
+      @entries[entity.object_id] = Entry.new(DispatchTrace::Node.snapshot(entity), elapsed, bindings: bindings)
     end
 
     protected def solved(started : Time::Instant) : Nil

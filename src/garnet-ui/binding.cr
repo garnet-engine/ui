@@ -245,9 +245,28 @@ module Garnet::UI
       @bindings = bindings.to_a.map(&.as(Binding))
     end
 
+    # Give a single binding a static diagnostic label before combining it
+    # with other bindings. Keep live values out of the label.
+    def named(label : String) : self
+      raise ArgumentError.new("Name one binding at a time") unless @bindings.size == 1
+      @bindings.first.trace_label = label
+      self
+    end
+
     # Syncs every binding; returns whether any did work.
-    def sync(entity : Entity) : Bool
-      @bindings.reduce(false) { |worked, binding| binding.sync(entity) || worked }
+    def sync(entity : Entity, timings : Array(LayoutTrace::BindingTiming)? = nil) : Bool
+      unless timings
+        return @bindings.reduce(false) { |worked, binding| binding.sync(entity) || worked }
+      end
+      worked = false
+      @bindings.each_with_index do |binding, index|
+        started = Time.instant
+        changed = binding.sync(entity)
+        duration = Time.instant - started
+        timings << LayoutTrace::BindingTiming.new(binding.trace_label || "Binding #{index + 1}", duration, changed)
+        worked ||= changed
+      end
+      worked
     end
 
     # The fingerprint of the first binding's value, for `Attention`.

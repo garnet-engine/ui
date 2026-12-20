@@ -16,11 +16,11 @@ module Garnet::UI::Declarative
       if @strict && !commands_checked && (action = spec.action) && !commands.includes?(action)
         raise ArgumentError.new("Unknown command '#{action}' on #{spec.id}")
       end
-      condition(spec, "bind_visible") { |target| UI.bind(node, Bind.compute(Shown) { target.read }) }
-      condition(spec, "bind_enabled") do |target|
-        UI.bind(node, Bind.apply(-> { target.read }) { |entity, value| entity << entity[Style].with_enabled(value) })
+      condition(spec, "bind_visible") { |target, key| UI.bind(node, Bind.compute(Shown) { target.read }.named("Visible · #{key}")) }
+      condition(spec, "bind_enabled") do |target, key|
+        UI.bind(node, Bind.apply(-> { target.read }) { |entity, value| entity << entity[Style].with_enabled(value) }.named("Enabled · #{key}"))
       end
-      condition(spec, "bind_selected") { |target| UI.bind(node, Bind.compute(Checked) { target.read }) }
+      condition(spec, "bind_selected") { |target, key| UI.bind(node, Bind.compute(Checked) { target.read }.named("Selected · #{key}")) }
       return if spec.type == "collection"
       return unless key = spec.bind
       link(node, spec, key, ctx)
@@ -29,7 +29,7 @@ module Garnet::UI::Declarative
     private def condition(spec, property, &)
       if key = spec.attributes[property]?.try(&.as_s)
         if target = flags[key]?
-          yield target
+          yield target, key
         elsif @strict
           raise ArgumentError.new("Missing boolean '#{key}' for #{spec.id}.#{property}")
         end
@@ -45,12 +45,18 @@ module Garnet::UI::Declarative
         return if ctx.values.has_key?(key)
         if (value = numbers[key]?) && spec.type != "rich_text"
           pattern = spec.attributes["format"]?.try(&.as_s) || "{}"
-          return UI.bind(node, Bind.text { format_number(pattern, value.read) })
+          return UI.bind(node, Bind.text { format_number(pattern, value.read) }.named("Text · #{key}"))
         end
       elsif binding = control(spec, key, ctx)
-        return UI.bind(node, binding)
+        return UI.bind(node, binding.named(control_label(spec, key)))
       end
       raise ArgumentError.new("Missing or incompatible binding '#{key}' on #{spec.id}") if @strict
+    end
+
+    private def control_label(spec, key)
+      return "Value · #{key}" unless spec.type == "progress"
+      divisor = spec.attributes["bind_divisor"]?.try(&.as_s)
+      divisor ? "Fill · #{key} / #{divisor}" : "Fill · #{key}"
     end
 
     private def format_number(pattern, number)

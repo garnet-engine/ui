@@ -399,7 +399,7 @@ module Garnet::UI
           raise ArgumentError.new("UI depth/node limit exceeded (depth=#{depth}, nodes=#{active.size})")
         end
         raise ArgumentError.new("UI hierarchy cycle or multiple parents") unless active.add?(entity)
-        derive(entity)
+        timings = derive(entity, trace)
         style = entity[Style]? || raise ArgumentError.new("Every UI descendant requires a UI Style")
         if entity[Graphics::Components::Mask]? || entity[Graphics::Components::Viewport]? || entity[Graphics::Components::Surface]? || entity[Graphics::Components::Pattern]?
           raise ArgumentError.new("UI input through masks/viewports is not supported")
@@ -514,7 +514,7 @@ module Garnet::UI
           end
         end
         @layout_tree.sync(entity, effective_layout, live_children, measure, measure_key, keep_measure: keep_measure)
-        trace.try(&.synced(entity, sync_start)) if sync_start
+        trace.try(&.synced(entity, sync_start, timings)) if sync_start
         {my_min_w, my_min_h}
       end
       sync_node.call(entity, 0, true, true, writing_direction)
@@ -856,8 +856,11 @@ module Garnet::UI
     # layout reads it: bindings, `Shown`, `LabelText`, `Show` and `ListOf`,
     # then its `BeforeLayout` callback. Each step costs a lookup when the
     # node lacks the component, and compares revisions or values otherwise.
-    private def derive(entity : Entity) : Nil
-      entity[Bind]?.try(&.sync(entity))
+    private def derive(entity : Entity, trace : LayoutTrace?) : Array(LayoutTrace::BindingTiming)?
+      if binding = entity[Bind]?
+        timings = [] of LayoutTrace::BindingTiming if trace
+        binding.sync(entity, timings)
+      end
       if (shown = entity[Shown]?) && (style = entity[Style]?) && style.layout.display? != shown.value
         entity << style.with_display(shown.value)
       end
@@ -868,6 +871,7 @@ module Garnet::UI
       entity[SplitPane]?.try(&.apply(entity))
       entity[Show]?.try(&.reconcile(entity))
       entity[ListOf]?.try(&.reconcile(entity))
+      timings
     end
 
     # *entity*'s layout, with its `Spacing` in place.

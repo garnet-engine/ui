@@ -139,7 +139,7 @@ module Garnet::UI
         if duration > 0 && !ctx.reduced_motion?
           Transitions.box(scope, entity, target, duration.milliseconds) { ctx.theme }
         else
-          UI.bind(entity, Bind.new(Apply(BoxStyle).new(target) { |node, paint| node << paint }))
+          UI.bind(entity, Bind.new(Apply(BoxStyle).new(target) { |node, paint| node << paint }).named("State paint"))
         end
       end
 

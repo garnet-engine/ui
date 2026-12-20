@@ -31,6 +31,8 @@ module Garnet::UI
   # and synced by `Root#layout` and `BindingSystem`. See `ValueSync`,
   # `Apply` and `ValueBinding`.
   abstract class Binding
+    property trace_label : String?
+
     # Brings *entity* (the element the `Bind` is on) and the bound value in
     # step. Returns whether it changed either.
     abstract def sync(entity : Entity) : Bool
