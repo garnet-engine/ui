@@ -134,6 +134,17 @@ drag-over events are omitted unless `moves: true` is passed. Use
 `trace.paused = true` to freeze, `trace.clear` to discard history, or
 `router.trace = nil` to detach. No trace is installed by default.
 
+Pass `trace: Garnet::UI::LayoutTrace.new` to `Root#layout` to profile a
+single CPU pass. Keep the trace to read `entries` after layout. Each entry
+identifies the widget by name and test ID. Its `sync` duration covers
+binding updates and layout preparation, excluding descendants. Its
+`paint` duration covers the picture cache lookup and any drawing commands
+recorded for that widget. `picture` distinguishes hidden, empty, cached and
+recorded output. The shared layout solver and text measurement run in
+`trace.solve`. These timings include instrumentation overhead and exclude
+GPU execution. Reusing the trace resets its counters and leaves earlier
+entry snapshots intact. Ordinary layout calls skip the timing probes.
+
 Hosts can compare `Router#idle_input_key` alongside scene and layout revisions
 to skip drawing an unchanged frame, even while a built-in text field has
 focus. The key tracks selection, preedit, text and routed events. A `nil`
