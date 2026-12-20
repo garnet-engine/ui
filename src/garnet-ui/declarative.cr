@@ -561,7 +561,7 @@ module Garnet::UI
           entity << Bind.new(Apply(String).new(target) { |node, value| node << Caption.new(caption(spec, ctx, value)) })
         end
         if route = command_route(spec, ctx)
-          entity[Interactive].state.on(:click) { |_| route.call(nil) }
+          entity[Interactive].state.on(:click) { |event| route.call(nil, event) }
         elsif (action = spec.action) && (handler = ctx.on_action)
           entity[Interactive].state.on(EventKind::Click) { |_| handler.call(action) }
         end

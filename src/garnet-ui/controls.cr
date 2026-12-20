@@ -154,13 +154,18 @@ module Garnet::UI
       raise ArgumentError.new("Expected matching tab labels and content") unless labels.size == pages.size && !labels.empty?
       wrapper = panel(style)
       wrapper << Choice.new(selected)
-      row = panel(Style.new(layout: Layout::Style.new(direction: :row)))
+      row = panel(Style.new(layout: Layout::Style.new(direction: :row, gap: 6_f32)))
       wrapper << row
       labels.each_with_index do |label, index|
-        tab = button(label, control_style)
-        tab << Selected.new
+        tab = button(label, Style.new(layout: Layout::Style.new(padding: 8_f32)))
+        tab << Tab.new
+        tab << UnderlinedTab.new
         tab << Semantics.new(:tab)
-        tab << Bind.compute(Checked) { wrapper[Choice]?.try(&.value) == index }
+        tab << Bind.apply(-> { wrapper[Choice]?.try(&.value) == index }) do |node, active|
+          StateSystem.mark(node, Current, active)
+          node << Checked.new(active)
+          node << BoxStyle.new(bottom: active ? Border.new(2_f32, :primary) : nil)
+        end
         tab[Interactive].state.on(:click) { |event| event.defer { wrapper << Choice.new(index); nil } }
         row << tab
       end

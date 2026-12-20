@@ -1,0 +1,57 @@
+{
+  "schema": "garnet-ui-v1",
+  "model": "example.settings",
+  "styles": {
+    "button": {"padding": 10, "height": 40, "radius": 5, "background": "#35445a", "foreground": "#f3f6fb", "text_align": "center", "font_size": 15},
+    "primary": {"padding": 10, "height": 40, "radius": 5, "background": "#8fe2cb", "foreground": "#112c32", "text_align": "center", "font_size": 15},
+    "input": {"padding": 10, "height": 42, "radius": 5, "background": "#101b2b", "foreground": "#f3f6fb", "font_size": 16},
+    "caption": {"foreground": "#b2c2d8", "font_size": 14},
+    "warning": {"foreground": "#ffae93", "height": 22, "font_size": 14}
+  },
+  "root": {
+    "id": "flow", "type": "stack", "style": {"width": "100%", "height": "100%", "background": "#101827", "align": "center", "justify": "center"},
+    "children": [
+      {
+        "id": "settings", "type": "column",
+        "style": {"width": "90%", "max_width": 440, "padding": 24, "gap": 12, "background": "#1e2b3e", "radius": 12},
+        "children": [
+          {"id": "title", "type": "label", "text": "Settings", "style": {"font_size": 26, "foreground": "#f3f6fb"}},
+          {"id": "tabs", "type": "tabs", "options": ["Profile", "Audio"], "style": {"height": 224, "gap": 16}, "children": [
+            {"id": "profile", "type": "column", "style": {"gap": 9}, "children": [
+              {"id": "player-label", "type": "label", "class": "caption", "text": "Player name"},
+              {"id": "player", "type": "text_field", "class": "input", "bind": "player", "accessible_name": "Player name"},
+              {"id": "display-label", "type": "label", "class": "caption", "text": "Display mode"},
+              {"id": "display", "type": "select", "class": "input", "bind": "display", "accessible_name": "Display mode", "options": ["Windowed", "Fullscreen"]}
+            ]},
+            {"id": "audio", "type": "column", "style": {"gap": 12}, "children": [
+              {"id": "music", "type": "checkbox", "test_id": "music", "text": "Play music", "bind": "music", "style": {"height": 38}},
+              {"id": "volume-label", "type": "label", "class": "caption", "text": "Music volume"},
+              {"id": "volume", "type": "slider", "bind": "volume", "bind_enabled": "music", "accessible_name": "Music volume", "step": 0.05, "style": {"height": 36}}
+            ]}
+          ]},
+          {"id": "error", "type": "label", "class": "warning", "bind": "form.error"},
+          {"id": "footer", "type": "row", "style": {"gap": 10}, "children": [
+            {"id": "cancel", "type": "button", "class": "button", "text": "Cancel", "action": "Cancel", "style": {"grow": 1}},
+            {"id": "review", "type": "button", "class": "primary", "text": "Review changes", "test_id": "review", "navigate": "confirm", "bind_enabled": "form.can_apply", "style": {"grow": 1}, "states": {"disabled": {"background": "#91a6b8"}}}
+          ]}
+        ]
+      },
+      {
+        "id": "confirm", "type": "column", "modal": true, "accessible_name": "Save settings",
+        "style": {"width": "100%", "height": "100%", "align": "center", "justify": "center", "background": "#060e1bd9"},
+        "children": [{
+          "id": "dialog", "type": "column",
+          "style": {"width": "85%", "max_width": 390, "padding": 24, "gap": 14, "background": "#283a50", "radius": 12},
+          "children": [
+            {"id": "question", "type": "label", "text": "Apply these settings?", "style": {"font_size": 21}},
+            {"id": "save-error", "type": "label", "class": "warning", "bind": "form.error"},
+            {"id": "confirm-buttons", "type": "row", "style": {"gap": 10}, "children": [
+              {"id": "keep", "type": "button", "class": "button", "text": "Keep editing", "test_id": "keep-editing", "navigate": "back", "style": {"grow": 1}},
+              {"id": "save", "type": "button", "class": "primary", "text": "Apply", "test_id": "save", "action": "Apply", "navigate": "back", "style": {"grow": 1}}
+            ]}
+          ]
+        }]
+      }
+    ]
+  }
+}

@@ -53,6 +53,7 @@ module Garnet::UI::Declarative
             raise ArgumentError.new("Unknown destination '#{destination}' on #{spec.id}")
           end
           node[Interactive].state.on(:click) do |event|
+            next if event.default_prevented?
             event.defer { destination == "back" ? back : push(destination, node) }
           end
         end

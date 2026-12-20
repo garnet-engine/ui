@@ -25,11 +25,11 @@ module Garnet::UI::Declarative
       !!current.try { |item| item.id == @view.source.selected }
     end
 
-    def activate(ctx, command, route = nil)
+    def activate(ctx, command, route = nil, event = nil)
       item = current || return
       @view.source.select(item.id)
-      if route
-        route.call(item.id)
+      if route && event
+        route.call(item.id, event)
       elsif command
         ctx.dispatch_item(command, item.id)
       end
@@ -133,7 +133,7 @@ module Garnet::UI::Declarative
       end
       node[Interactive].state.on(:click) do |event|
         next unless event.phase.target?
-        cell.activate(ctx, spec.action, route)
+        cell.activate(ctx, spec.action, route, event)
       end
       if spec.flag?("draggable")
         node << Draggable.new(-> {
@@ -169,7 +169,7 @@ module Garnet::UI::Declarative
           if source = ctx.model.collections[key]?
             next unless source.items.any?(&.id.==(id))
             source.select(id)
-            route ? route.call(id) : ctx.dispatch_item(action, id)
+            route ? route.call(id, event) : ctx.dispatch_item(action, id)
           end
         end
       end
