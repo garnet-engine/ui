@@ -178,6 +178,37 @@ module Garnet::UI
       @scroll_limits[entity]? || 0_f32
     end
 
+    # Accumulate local layout boxes rather than reading painted coordinates.
+    # Several Tab events may arrive before the next layout. Carry only the
+    # part shown by each inner viewport into its enclosing scroll view.
+    protected def reveal_focus(target : Region) : Nil
+      return if @scroll_limits.empty?
+      path = target.raw_path
+      rect = box(target.entity)
+      top = rect.y
+      bottom = top + rect.height
+      (path.size - 2).downto(0) do |index|
+        parent = path[index]
+        area = box(parent)
+        if scroll = parent[Scroll]?
+          height = area.height
+          return if height <= 0
+          position = scroll.position
+          offset = if top < position.offset || bottom - top > height
+                     top
+                   else
+                     {position.offset, bottom - height}.max
+                   end
+          position.offset = offset.clamp(0_f32, scroll_limit(parent))
+          top = {0_f32, top - position.offset}.max
+          bottom = {height, bottom - position.offset}.min
+          return if top >= bottom
+        end
+        top += area.y
+        bottom += area.y
+      end
+    end
+
     # Height inside the nearest scrolling viewport, before its vertical
     # crop. Preserve clips inside the row, including those on cell templates.
     # Returns nil for elements outside a scrollable region.

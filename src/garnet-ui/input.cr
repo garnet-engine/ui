@@ -513,6 +513,7 @@ module Garnet::UI
         prune
         if frame = @frame
           if target = frame.entries.find { |region| region.entity.same?(entity) && frame.valid?(region) && region.interaction.not_nil!.focusable? }
+            frame.reveal_focus(target)
             focus(target)
             focused_ok = true
           end
@@ -527,6 +528,7 @@ module Garnet::UI
       process do
         prune
         if (frame = @frame) && (target = region_for_focus_id(frame, id))
+          frame.reveal_focus(target)
           focus(target)
           focused_ok = true
         end
@@ -567,6 +569,7 @@ module Garnet::UI
         @known = interactions
         previous_modal = @frame.try(&.modal)
         next_modal = frame.modal
+        previous_focus = @focused.try(&.entity)
         live_focus_ids = focus_ids_for(@focused)
         prev_focus_ids = live_focus_ids.empty? ? @focused_ids.dup : live_focus_ids
         restore = nil.as(Entity?)
@@ -617,6 +620,11 @@ module Garnet::UI
         if requested
           requested.entity.delete(RequestFocus)
           focus(requested)
+        end
+        # Resolve modal, rebuilt and explicitly requested focus first. Only
+        # reveal the final target, never pin it while the user scrolls.
+        if (current = @focused) && (requested || !current.entity.same?(previous_focus))
+          frame.reveal_focus(current)
         end
         update_hover if @pointer_known
       end
@@ -852,7 +860,9 @@ module Garnet::UI
             found = true
             index = @focused.try { |old| candidates.index { |region| region.entity.same?(old.entity) } }
             next_index = index ? (index + (reverse ? -1 : 1)) % candidates.size : (reverse ? candidates.size - 1 : 0)
-            focus(candidates[next_index])
+            target = candidates[next_index]
+            frame.reveal_focus(target)
+            focus(target)
           end
         end
       end

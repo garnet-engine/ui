@@ -219,6 +219,101 @@ it "cancels stale capture after reparenting without discarding a live widget's h
   count.should eq(1)
 end
 
+describe "keyboard reveal" do
+  it "reveals a requested field once and follows a rebuilt focus ID to its new layout position" do
+    scroll = U::Widgets.scroll_view
+    spacer = U::Widgets.panel(U::Style.new(layout: L::Style.new(height: 80, shrink: 0)))
+    scroll << spacer
+    build = -> {
+      item = U::Widgets.button(style: U::Style.new(layout: L::Style.new(height: 25, shrink: 0)))
+      item << U::FocusId.new("entry")
+      scroll << item
+      item
+    }
+    original = build.call
+    original << U::RequestFocus.new
+    root = U::Root.new(scroll)
+    router = U::Router.new
+    present = -> { router.present(root.layout(110_f32, 60_f32)) }
+    present.call
+    position = scroll[U::Scroll].position
+    position.offset.should eq(45)
+    position.offset = 0_f32
+    present.call
+    position.offset.should eq(0)
+    scroll.delete(original)
+    original.kill!
+    spacer << U::Style.new(layout: L::Style.new(height: 120, shrink: 0))
+    build.call
+    present.call
+    router.focused_id.should eq("entry")
+    position.offset.should eq(85)
+  ensure
+    router.try(&.close)
+    root.try(&.close)
+  end
+
+  it "shows the entire tab stop, including reverse traversal, without chasing wheel input" do
+    scroll = U::Widgets.scroll_view
+    4.times do |i|
+      item = U::Widgets.button(style: U::Style.new(layout: L::Style.new(height: 30, shrink: 0)))
+      item << U::FocusId.new("row#{i}")
+      scroll << item
+    end
+    root = U::Root.new(scroll)
+    router = U::Router.new
+    present = -> { router.present(root.layout(120_f32, 45_f32)) }
+    position = scroll[U::Scroll].position
+    present.call
+    router.tab.should be_true
+    position.offset.should eq(0)
+    router.tab.should be_true
+    router.focused_id.should eq("row1")
+    position.offset.should eq(15)
+    router.tab.should be_true
+    position.offset.should eq(45)
+    present.call
+    router.tab(reverse: true).should be_true
+    position.offset.should eq(30)
+    present.call
+    router.wheel(10_f32, 10_f32, 45_f32)
+    present.call
+    position.offset.should eq(75)
+    router.focus_by_id("row0").should be_true
+    position.offset.should eq(0)
+  ensure
+    router.try(&.close)
+    root.try(&.close)
+  end
+
+  it "moves nested scroll views inside out and keeps unrelated views still" do
+    outer = U::Widgets.scroll_view
+    other = U::Widgets.scroll_view(L::Style.new(height: 80, shrink: 0))
+    other << U::Widgets.panel(U::Style.new(layout: L::Style.new(height: 200, shrink: 0)))
+    outer << other
+    inner = U::Widgets.scroll_view(L::Style.new(height: 50, shrink: 0))
+    outer << inner
+    inner << U::Widgets.panel(U::Style.new(layout: L::Style.new(height: 90, shrink: 0)))
+    item = U::Widgets.button(style: U::Style.new(layout: L::Style.new(height: 20, shrink: 0)))
+    item << U::FocusId.new("last")
+    inner << item
+    outer << U::Widgets.panel(U::Style.new(layout: L::Style.new(height: 90, shrink: 0)))
+    root = U::Root.new(outer)
+    router = U::Router.new
+    router.present(root.layout(120_f32, 70_f32))
+    router.focus_by_id("last").should be_true
+    inner[U::Scroll].position.offset.should eq(60)
+    outer[U::Scroll].position.offset.should eq(60)
+    other[U::Scroll].position.offset.should eq(0)
+    node = root.layout(120_f32, 70_f32).accessibility.find!(&.entity.==(item))
+    node.bounds.y.should eq(50)
+    node.bounds.height.should eq(20)
+  ensure
+    router.try(&.close)
+    root.try(&.close)
+  end
+end
+
 it "scrolls clipped children and hit tests against the frame actually presented" do
   body = U::Widgets.panel
   scroll = U::Widgets.scroll_view(layout: L::Style.new(width: L::Length.points(100), height: L::Length.points(40)))
