@@ -30,6 +30,15 @@ module Garnet::UI
     Image
   end
 
+  # Sort this subtree relative to its siblings in the accessibility snapshot.
+  # Never changes paint order, hit testing, layout or keyboard traversal.
+  struct ReadingOrder < Garnet::Component
+    getter value : Int32
+
+    def initialize(@value)
+    end
+  end
+
   struct Semantics < Garnet::Component
     getter role : Role, label : String?
     getter test_id : String?

@@ -1223,3 +1223,38 @@ describe "UI source pixels" do
     expect_raises(ArgumentError, /portrait/) { doc.instantiate(ctx) }
   end
 end
+
+describe "accessible reading order" do
+  it "orders nested semantic groups without moving controls or redirecting Tab" do
+    doc = design_doc({id: "screen", type: "column", children: [
+      {id: "back", type: "button", text: "Back", reading_order: 2},
+      {id: "save", type: "button", text: "Save"},
+      {id: "group", type: "column", reading_order: -1, children: [
+        {id: "second", type: "button", text: "Second"},
+        {id: "first", type: "button", text: "First", reading_order: -2},
+        {id: "third", type: "button", text: "Third", style: {enabled: false}},
+        {id: "hidden", type: "button", text: "Hidden", style: {visible: false}},
+      ]},
+    ]})
+    node, _ = doc.instantiate(design_context)
+    driver = DUI::TestDriver.new(node, 400_f32, 480_f32)
+    buttons = driver.frame.accessibility.select(&.role.button?)
+    buttons.map(&.label).should eq(%w[First Second Third Save Back])
+    buttons[2].enabled.should be_false
+    buttons.last.bounds.y.should be < buttons.first.bounds.y
+    driver.router.tab
+    driver.router.focused_id.should eq("back")
+    driver.router.tab
+    driver.router.focused_id.should eq("save")
+  ensure
+    driver.try(&.root.close)
+  end
+
+  it "rejects fractional reading order and values outside the integer range" do
+    [1.5, 2147483648_i64, "1"].each do |value|
+      expect_raises(ArgumentError, /reading_order/) do
+        design_doc({id: "back", type: "button", text: "Back", reading_order: value})
+      end
+    end
+  end
+end

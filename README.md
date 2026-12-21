@@ -354,6 +354,13 @@ presented layout through `router.navigate(direction)`. `frame.accessibility`
 publishes the clipped bounds, roles, labels, values, and focus state for host
 accessibility adapters.
 
+To change traversal for an accessibility adapter, add `ReadingOrder.new(-1)`
+to a widget or set `"reading_order": -1` in its document. This signed 32-bit
+integer defaults to zero. Lower numbers come first among siblings. Ties
+preserve snapshot order. Moving a group keeps its descendants together,
+even when the group itself has no semantic role. This leaves drawing, hit
+testing, Tab and directional focus unchanged.
+
 Give an element `RequestFocus` to move keyboard focus to it from UI code
 that has no router: the next `Router#present` of a frame where it is
 visible and focusable focuses it and removes the marker.
