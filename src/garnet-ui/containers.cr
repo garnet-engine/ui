@@ -48,7 +48,12 @@ module Garnet::UI
     @state = State.new
 
     def initialize(@extent : Entity, @count : Proc(Int32), @row_height : Float32, @initial : Int32,
-                   @build : Proc(Entity, Entity), @offsets : Proc(Array(Float32))? = nil)
+                   @build : Proc(Entity, Entity), @offsets : Proc(Array(Float32))? = nil,
+                   @fit : Proc(Float32, ScrollPosition, Bool)? = nil)
+    end
+
+    protected def responsive? : Bool
+      !@fit.nil?
     end
 
     # The slot rows, in order; each shows the row in its `RowIndex`.
@@ -56,7 +61,11 @@ module Garnet::UI
       @state.slots
     end
 
-    protected def update(list : Entity, position : ScrollPosition) : Nil
+    protected def update(list : Entity, position : ScrollPosition, box = list[Box]?.try(&.rect)) : Nil
+      if box && @fit.try(&.call(box.width, position))
+        @state.slots.each { |row| list.delete(row); row.kill! }
+        @state.slots.clear
+      end
       count = {@count.call, 0}.max
       pad = list[Style]?.try(&.layout.padding) || 0_f32
       offsets = @offsets.try(&.call)
@@ -65,7 +74,6 @@ module Garnet::UI
         @state.extent = extent
         @extent << @extent[Style].with_layout(@extent[Style].layout.with_height(Layout::Length.points(extent)))
       end
-      box = list[Box]?.try(&.rect)
       height = box.try(&.height) || 0_f32
       width = box.try(&.width) || 0_f32
       top = (position.offset.clamp(0_f32, {extent + pad - height, 0_f32}.max) - pad).clamp(0_f32, extent)
@@ -600,17 +608,20 @@ module Garnet::UI
     # end
     # ```
     #
-    # Until its first layout it builds *initial* slots.
+    # Until its first layout it builds *initial* slots. For a bounded vertical
+    # viewport, *fit* can choose the row template from the measured width.
+    # Return true to rebuild slots when the template changes.
     def self.virtual_list(count : Proc(Int32), row_height : Float32, *,
                           layout : Layout::Style = Layout::Style.new(grow: 1_f32, min_height: 0_f32,
                             basis: Layout::Length.points(0_f32)),
-                          initial : Int32 = 16, offsets : Proc(Array(Float32))? = nil, &build : Entity -> Entity) : Entity
+                          initial : Int32 = 16, offsets : Proc(Array(Float32))? = nil,
+                          fit : Proc(Float32, ScrollPosition, Bool)? = nil, &build : Entity -> Entity) : Entity
       raise ArgumentError.new("Virtual list rows need a positive finite height") unless row_height.finite? && row_height > 0
       raise ArgumentError.new("A virtual list starts with at least one slot") unless initial > 0
       root = scroll_view(layout)
       extent = panel(Style.new(layout: Layout::Style.new(height: Layout::Length.points(0_f32), shrink: 0_f32)))
       root << extent
-      root << LiveRows.new(extent, count, row_height, initial, build, offsets)
+      root << LiveRows.new(extent, count, row_height, initial, build, offsets, fit)
       root
     end
 

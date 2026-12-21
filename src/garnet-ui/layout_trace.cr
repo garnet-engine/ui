@@ -49,7 +49,7 @@ module Garnet::UI
     end
 
     protected def solved(started : Time::Instant) : Nil
-      @solve = Time.instant - started
+      @solve += Time.instant - started
     end
 
     protected def painted(entity : Entity, started : Time::Instant, status : Picture) : Nil

@@ -76,8 +76,9 @@ module Garnet::UI::Declarative
       filter = spec.attributes["bind_filter"]?.try { |name| ctx.values[name.as_s]? }
       view = ItemView.new(source, spec, filter)
       root = Widgets.panel(spec.style.to_ui_style(ctx.theme))
+      fit = ->(width : Float32, scroll : ScrollPosition) { view.fit(width, scroll) } if spec.attributes.has_key?("min_cell_width")
       list = Widgets.virtual_list(-> { view.count }, spec.number("row_height", 44_f32),
-        offsets: -> { view.offsets }, initial: 4) do |slot|
+        offsets: -> { view.offsets }, initial: 4, fit: fit) do |slot|
         row = Widgets.panel(Style.new(layout: Layout::Style.new(direction: :row, grow: 1, min_height: 0)))
         view.columns.times do |column|
           cell = ItemCell.new(view, slot, column)
@@ -89,7 +90,7 @@ module Garnet::UI::Declarative
       root << list
       message = Widgets.label(caption(spec, ctx, ""), Style.new(layout: Layout::Style.new(absolute: true, x: 0, y: 0, width: Layout::Length.percent(100))))
       UI.bind(message, Bind.text { view.status })
-      UI.bind(message, Bind.compute(Shown) { view.rows.empty? })
+      UI.bind(message, Bind.compute(Shown) { fit ? view.count.zero? : view.rows.empty? })
       root << message
       root
     end

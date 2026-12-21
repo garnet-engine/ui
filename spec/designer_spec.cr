@@ -584,6 +584,78 @@ private def inventory_rows
 end
 
 describe Designer::Collection do
+  it "fits a responsive grid to the measured panel on the first frame and through resize" do
+    ctx = design_context
+    bag = skill_catalog.create(inventory_rows)
+    ctx.model.collections["bag"] = bag
+    root, _ = design_doc({id: "outer", type: "column", style: {padding: 10}, children: [
+      {id: "gear", type: "collection", bind: "bag", columns: 4, min_cell_width: 100, style: {height: 120}},
+    ]}).instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 320_f32, 140_f32)
+    cell = ->(frame : DUI::Frame, index : Int32) {
+      frame.accessibility.find!(&.test_id.==("gear.key-#{index}")).bounds
+    }
+    first = driver.frame
+    cell.call(first, 0).width.should be_close(100, 0.1)
+    cell.call(first, 2).y.should eq(cell.call(first, 0).y)
+    cell.call(first, 3).y.should eq(cell.call(first, 0).y + 48)
+    driver.click(test_id: "gear.key-2")
+    wide = driver.root.layout(620_f32, 140_f32)
+    cell.call(wide, 0).width.should be_close(150, 0.1)
+    cell.call(wide, 3).y.should eq(cell.call(wide, 0).y)
+    narrow = driver.root.layout(105_f32, 140_f32)
+    cell.call(narrow, 0).width.should be_close(85, 0.1)
+    cell.call(narrow, 2).y.should eq(cell.call(narrow, 0).y + 96)
+    cell.call(narrow, 2).height.should eq(24)
+    item = narrow.find(test_id: "gear.key-2").first
+    narrow.scroll_content_height(item).should eq(28)
+    narrow.scroll_content_height(root).should be_nil
+    bag.selected.should eq("key-2")
+    driver.refresh
+    driver.click(test_id: "gear.key-1")
+    bag.selected.should eq("key-1")
+    root.children.first.children.first[DUI::LiveRows].slots.size.should be < 12
+  ensure
+    driver.try(&.root.close)
+  end
+
+  it "rejects a nonpositive responsive grid cell width" do
+    expect_raises(ArgumentError, /cell width/) do
+      design_doc({id: "bag", type: "collection", bind: "bag", min_cell_width: 0})
+    end
+  end
+
+  it "keeps the visible row, keyboard focus and recycled data together across responsive grid breakpoints" do
+    ctx = design_context
+    bag = skill_catalog.create(inventory_rows)
+    ctx.model.collections["bag"] = bag
+    root, _ = design_doc({id: "gear", type: "collection", bind: "bag", min_cell_width: 100,
+                          style: {height: 120}, children: [{id: "title", type: "label", bind: "item.name"}]}).instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 300_f32, 120_f32)
+    list = root.children.first
+    list[DUI::Scroll].position.offset = 48_f32 + 28_f32 * 19
+    driver.refresh
+    driver.router.focus_by_id("gear.key-60").should be_true
+    small = driver.root.layout(210_f32, 120_f32)
+    driver.router.present(small)
+    driver.router.focused_id.should eq("gear.key-60")
+    small.find(role: :text, label: "Item 60").size.should eq(1)
+    small.accessibility.find!(&.test_id.==("gear.key-60")).bounds.y.should be_close(0, 0.01)
+    runs = driver.root.layout_stats.layout_runs
+    driver.router.present(driver.root.layout(210_f32, 120_f32))
+    driver.root.layout_stats.layout_runs.should eq(runs)
+    driver.key(:down)
+    driver.router.focused_id.should eq("gear.key-62")
+    bag.replace([] of Designer::Item)
+    driver.refresh.find(label: "No items").size.should eq(1)
+    bag.replace(inventory_rows.reverse!)
+    frame = driver.refresh
+    frame.find(label: "No items").should be_empty
+    frame.find(role: :text, label: "Item 999").size.should eq(1)
+  ensure
+    driver.try(&.root.close)
+  end
+
   it "recycles a variable-height grid, preserves identity through filtering, and dispatches the live key" do
     bag = skill_catalog.create(inventory_rows)
     actions = [] of Tuple(String, String)
