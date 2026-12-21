@@ -88,6 +88,24 @@ module Garnet::UI::Declarative
       @columns = @spec.number("columns", 1_f32).to_i
     end
 
+    # Keep the first visible item in the top row when the panel changes
+    # width. Variable-height rows have different offsets after regrouping.
+    def fit(width : Float32, scroll : ScrollPosition) : Bool
+      columns = @spec.collection_columns(width)
+      return false if columns == @columns
+      top = scroll.offset
+      first = (@offsets.bsearch_index { |y| y > top } || @offsets.size) - 1
+      anchor = first * @columns
+      delta = top - @offsets[first]
+      @columns = columns
+      measure
+      row = anchor // columns
+      if row + 1 < @offsets.size
+        scroll.offset = @offsets[row] + {delta, @offsets[row + 1] - @offsets[row] - 1}.min
+      end
+      true
+    end
+
     def count : Int32
       query = @filter.try(&.read.strip.downcase) || ""
       stamp = {@source.revision, @source.state, query}

@@ -31,7 +31,7 @@ module Garnet::UI::Declarative
       "radio_group" => WidgetDefinition.new("Controls", %w[options selected bind]),
       "select"      => WidgetDefinition.new("Controls", %w[options selected bind]),
       "tabs"        => WidgetDefinition.new("Controls", %w[options selected bind], true),
-      "collection"  => WidgetDefinition.new("Content", %w[bind action columns row_height bind_filter sort_by descending draggable empty_text loading_text error_text], true),
+      "collection"  => WidgetDefinition.new("Content", %w[bind action columns min_cell_width row_height bind_filter sort_by descending draggable empty_text loading_text error_text], true),
       "list"        => WidgetDefinition.new("Content", %w[items row_height bind action]),
     }
     STYLE_KEYS = %w[direction writing_direction padding_start padding_end margin_start margin_end
@@ -187,9 +187,16 @@ module Garnet::UI::Declarative
       end
     end
 
+    # Effective number of cells in a collection's measured viewport.
+    def collection_columns(width : Float32) : Int32
+      return number("columns", 1_f32).to_i unless @attributes.has_key?("min_cell_width")
+      (width / number("min_cell_width")).clamp(1_f32, number("columns", 16_f32)).to_i
+    end
+
     private def check_collection
       columns = number("columns", 1_f32)
       raise ArgumentError.new("Use 1 to 16 columns") unless columns.in?(1_f32..16_f32) && columns == columns.floor
+      raise ArgumentError.new("Invalid minimum cell width") unless number("min_cell_width", 1_f32).in?(1_f32..16384_f32)
       raise ArgumentError.new("Invalid row height") unless number("row_height", 44_f32).in?(1_f32..16384_f32)
       %w[bind_filter sort_by empty_text loading_text error_text].each { |key| @attributes[key]?.try(&.as_s) }
       %w[descending draggable].each { |key| @attributes[key]?.try(&.as_bool) }

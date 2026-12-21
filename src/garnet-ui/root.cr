@@ -178,6 +178,22 @@ module Garnet::UI
       @scroll_limits[entity]? || 0_f32
     end
 
+    # Height inside the nearest scrolling viewport, before its vertical
+    # crop. Preserve clips inside the row, including those on cell templates.
+    # Returns nil for elements outside a scrollable region.
+    def scroll_content_height(entity : Entity) : Float32?
+      region = region_for(entity) || return
+      bounds = region.bounds
+      top, bottom = bounds.y, bounds.y + bounds.height
+      region.raw_clips.reverse_each do |clip|
+        return {bottom - top, 0_f32}.max if scroll_limit(clip.entity) > 0
+        rect = clip.bounds
+        top = {top, rect.y}.max
+        bottom = {bottom, rect.y + rect.height}.min
+      end
+      nil
+    end
+
     protected def valid?(region : Region) : Bool
       return false unless region.eligible?
       expected = region.interaction
@@ -317,6 +333,10 @@ module Garnet::UI
     @clip_keys = {} of Entity => Tuple(Float32, Float32, Corners, Bool)
     @pictures = {} of Entity => Tuple(PictureCacheKey, Graphics::Drawing)
     @active_scratch = Set(Entity).new
+    private record GridViewport, list : Entity, depth : Int32, displayed : Bool, shown : Bool,
+      direction : Layout::WritingDirection, layout : Layout::Style
+    @grid_children = {} of Entity => Array(Entity)
+    @grid_viewports = [] of GridViewport
     @path_stack = [] of Entity
     @bounds = [] of Entity
     @last_entries_size = 0
@@ -391,6 +411,7 @@ module Garnet::UI
       trace.try(&.reset)
       active = @active_scratch
       active.clear
+      @grid_viewports.clear
       @layout_tree.begin_sync
       sync_node = uninitialized Proc(Entity, Int32, Bool, Bool, Bool, Layout::WritingDirection, Tuple(Float32, Float32))
       sync_node = ->(entity : Entity, depth : Int32, parent_vertical : Bool, displayed : Bool, shown : Bool, inherited : Layout::WritingDirection) : Tuple(Float32, Float32) do
@@ -417,7 +438,8 @@ module Garnet::UI
         if rows = entity[VirtualRows]?
           rows.update(entity[Scroll].position)
         end
-        if live = entity[LiveRows]?
+        live = entity[LiveRows]?
+        if live && !live.responsive?
           live.update(entity, entity[Scroll].position)
         end
         entity[BeforeLayout]?.try(&.callback.call)
@@ -428,10 +450,14 @@ module Garnet::UI
         node_layout = layout_of(entity, style, player)
         direction = node_layout.writing_direction || inherited
         node_displayed = displayed && node_layout.display?
+        # Collection viewports have a zero flex basis and zero minimum height.
+        # Resolve their width before building variable-column rows. Reuse the
+        # retained child list so an unchanged viewport needs no new Yoga solve.
+        responsive = live.try(&.responsive?)
         horizontal_dir = node_layout.direction.row? || node_layout.direction.row_reverse?
         child_parent_vertical = !horizontal_dir
         raw_children = entity.children
-        live_children = if raw_children.empty?
+        live_children = if responsive || raw_children.empty?
                           EMPTY_ENTITIES
                         else
                           while @child_scratch.size <= depth
@@ -517,11 +543,33 @@ module Garnet::UI
             measure = ->(constraints : Layout::Constraints) { label.measure(constraints) }
           end
         end
+        if responsive
+          @grid_viewports << GridViewport.new(entity, depth, node_displayed, node_shown, direction, effective_layout)
+          live_children = @grid_children[entity]? || EMPTY_ENTITIES
+        end
         @layout_tree.sync(entity, effective_layout, live_children, measure, measure_key, keep_measure: keep_measure)
         trace.try(&.synced(entity, sync_start, timings)) if sync_start
         {my_min_w, my_min_h}
       end
       sync_node.call(entity, 0, true, true, true, writing_direction)
+      unless @grid_viewports.empty?
+        measure_start = Time.instant if trace
+        measured = @layout_tree.calculate_view(entity, width, height, pixel_scale: pixel_scale, writing_direction: writing_direction)
+        trace.try(&.solved(measure_start)) if measure_start
+        @grid_viewports.each do |grid|
+          list = grid.list
+          list[LiveRows].update(list, list[Scroll].position, measured[list])
+          children = @grid_children[list] ||= [] of Entity
+          children.clear
+          list.children.each do |child|
+            next if child.dead?
+            sync_node.call(child, grid.depth + 1, true, grid.displayed, grid.shown, grid.direction)
+            children << child
+          end
+          @layout_tree.sync(list, grid.layout, children)
+        end
+      end
+      @grid_children.reject! { |list, _| !active.includes?(list) } unless @grid_children.empty?
       @layout_tree.prune(active)
       solve_start = Time.instant if trace
       raw_boxes = @layout_tree.calculate_view(entity, width, height, pixel_scale: pixel_scale, writing_direction: writing_direction)
@@ -983,6 +1031,8 @@ module Garnet::UI
       @clip_keys.clear
       @pictures.clear
       @active_scratch.clear
+      @grid_viewports.clear
+      @grid_children.clear
       @path_stack.clear
       @layout_tree.close
       @closed = true

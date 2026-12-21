@@ -1061,6 +1061,13 @@ recycled cell, for example on an adjacent details panel.
   selection. Removing the selected ID clears it.
 - Supply an optional height in points as the third argument to `Item.new`.
   Each grid row uses its tallest cell. Use one to sixteen columns.
+  For a responsive grid, set `min_cell_width` in layout points. The grid
+  fits as many equal columns as the inner viewport allows, with at least
+  one column. In this mode `columns` limits the count (default 16).
+  For example, `"min_cell_width": 100, "columns": 4` gives three columns
+  at 300 points and four at 600. Resizing keeps the first visible item
+  in the top row when the remaining content can fill the viewport.
+  Omit `min_cell_width` for fixed columns (default one).
   Directional navigation scrolls to the requested item.
 - Set `draggable` on a collection and `drop_collection` to its binding
   name on a button with an action. A drop sends that action with the
