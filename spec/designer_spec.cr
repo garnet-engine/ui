@@ -971,3 +971,107 @@ describe "typed UI commands" do
     driver.try(&.root.close)
   end
 end
+
+private def motion_tint(node)
+  colors = [] of Garnet::Color
+  node[Garnet::Graphics::Components::Picture].drawing.each do |op|
+    next unless op.is_a?(Garnet::Graphics::PrimitiveOp)
+    op.primitive.each_draw { |draw| colors << draw.material.tint }
+  end
+  colors.first
+end
+
+describe "Coordinated motion" do
+  it "reverses layout, fill and hit regions from the current frame and restores unkeyed styles on mute" do
+    unit = [{time: 0, value: 0, interpolation: "linear"}, {time: 1, value: 1}]
+    width = [{time: 0, value: 40, interpolation: "linear"}, {time: 1, value: 120}]
+    shift = [{time: 0, value: 0, interpolation: "linear"}, {time: 1, value: 16}]
+    doc = design_doc({id: "row", type: "row", children: [
+      {id: "card", type: "panel", style: {width: "50%", height: 40, background: "#000000"},
+       bind_motion: "open", motion: {trigger: "flag", fill_color: "#ffffff", tracks: {width: width, fill: unit, padding: shift}}},
+      {id: "action", type: "button", test_id: "action", style: {width: 40, height: 40},
+       bind_motion: "open", motion: {trigger: "flag", tracks: {x: shift}}},
+    ]})
+    active = false
+    ctx = design_context
+    ctx.model.flags["open"] = DUI::ComputedTarget(Bool).new { active }
+    root, _ = doc.instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 300_f32, 60_f32)
+    card = root.children.first
+    base = card[DUI::Style]
+    active = true
+    driver.tick(500.milliseconds)
+    card[DUI::Box].rect.width.should eq(80)
+    card[DUI::Box].insets.left.should eq(8)
+    motion_tint(card).red.should be_close(0.5, 0.001)
+    driver.frame.accessibility.find!(&.test_id.==("action")).bounds.x.should eq(88)
+    active = false
+    driver.tick(250.milliseconds)
+    card[DUI::Box].rect.width.should eq(60)
+    motion_tint(card).red.should be_close(0.25, 0.001)
+    driver.frame.accessibility.find!(&.test_id.==("action")).bounds.x.should eq(64)
+    card[DUI::Motion].player.muted = Set{"width", "fill", "padding"}
+    driver.refresh
+    card[DUI::Box].rect.width.should eq(150)
+    card[DUI::Box].insets.left.should eq(0)
+    motion_tint(card).red.should eq(0)
+    card[DUI::Style].should eq(base)
+  ensure
+    driver.try(&.close)
+  end
+
+  it "applies reduced motion to the very first solve and responds to flags without another tick" do
+    height = [{time: 0, value: 24}, {time: 1, value: 68}]
+    doc = design_doc({id: "stack", type: "column", children: [
+      {id: "drawer", type: "panel", bind_motion: "open", motion: {trigger: "flag", tracks: {height: height}}},
+      {id: "below", type: "button", test_id: "below", style: {height: 20}},
+    ]})
+    active = true
+    ctx = Designer::MountContext.new(design_context.fonts, reduced_motion: true)
+    ctx.model.flags["open"] = DUI::ComputedTarget(Bool).new { active }
+    root, _ = doc.instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 260_f32, 130_f32)
+    driver.frame.accessibility.find!(&.test_id.==("below")).bounds.y.should eq(68)
+    active = false
+    driver.refresh.accessibility.find!(&.test_id.==("below")).bounds.y.should eq(24)
+    driver.root.needs_frame?.should be_false
+  ensure
+    driver.try(&.close)
+  end
+
+  it "rejects invalid fill targets, proportions and negative sizes" do
+    expect_raises(ArgumentError, /color/) { design_doc({id: "a", type: "panel", motion: {fill_color: "#xyz", tracks: {fill: [{time: 1, value: 1}]}}}) }
+    expect_raises(ArgumentError, /Invalid motion key/) { design_doc({id: "a", type: "panel", motion: {tracks: {fill: [{time: 1, value: 2}]}}}) }
+    expect_raises(ArgumentError, /Invalid motion key/) { design_doc({id: "a", type: "panel", motion: {tracks: {gap: [{time: 1, value: -1}]}}}) }
+  end
+end
+
+describe "Route drawer example" do
+  it "interrupts a shared opening transition with the checkbox and closes without drift" do
+    ctx = design_context
+    expanded = false
+    ctx.model.flags["expanded"] = DUI::ProcTarget(Bool).new(revision: -> { nil.as(UInt64?) },
+      read: -> { expanded }, write: ->(value : Bool) { expanded = value; nil })
+    doc = Designer::Document.from_json(File.read(File.join(__DIR__, "../examples/route.ui.json")))
+    root, _ = doc.instantiate(ctx)
+    driver = DUI::TestDriver.new(root, 960_f32, 540_f32)
+    drawer = root.children.first
+    initial = drawer[DUI::Box].rect
+    driver.click(test_id: "route-details")
+    driver.refresh
+    expanded.should be_true
+    driver.tick(200.milliseconds)
+    drawer[DUI::Box].rect.height.should be > initial.height
+    detail = driver.frame.elements.find!(&.[1].==("details"))[0][DUI::Motion].player
+    detail.time.should be_close(0.2, 0.001)
+    driver.click(test_id: "route-details")
+    driver.refresh
+    driver.tick(100.milliseconds)
+    detail.time.should be_close(0.1, 0.001)
+    driver.tick(1.second)
+    drawer[DUI::Box].rect.should eq(initial)
+    driver.root.needs_frame?.should be_false
+  ensure
+    driver.try(&.close)
+  end
+end

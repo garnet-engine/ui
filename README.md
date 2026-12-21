@@ -967,6 +967,16 @@ slides a panel into place and fades it in. Key times are seconds.
   and accessible bounds follow the transform. Siblings keep their layout.
   `opacity` composites the entire subtree as one layer. Motion uses the
   generated affine component and the layer component for opacity.
+- `width`, `height`, `padding` and `gap` use nonnegative logical points.
+  These tracks override spacing before the layout solver runs, so siblings,
+  clipping and hit regions follow the result. Explicit edge padding and
+  flex constraints still apply. Muting restores the authored sizing rule,
+  including percentages. Prefer `x` and `y` when only the artwork should move.
+- `fill` blends the current solid background toward the motion object's
+  `fill_color` (a theme color name or a hex string, default `accent`).
+  At 0 the live style remains visible. At 1 the target color replaces it.
+  A missing background fades in from transparent. Gradients switch at the
+  midpoint. This track leaves the widget's label and children alone.
 - Tracks use `Animation::CurveKey`, including constant, linear and weighted
   Bezier interpolation. Short tracks hold their last key. Use at least one
   key after zero. Times must be unique per track and between 0 and 3600.
@@ -978,6 +988,12 @@ slides a panel into place and fades it in. Key times are seconds.
   with `reverse: true`. Use `seek(seconds)` to pause at an exact time and
   `resume_trigger` to return control to the authored trigger. Call
   `root.advance(delta)` before layout in a custom host.
+
+Try [the route drawer](examples/route.ui.json) in Workshop. The checkbox
+drives the same `expanded` flag on two widgets. Toggle it midway through
+opening to reverse the drawer's height and fill along with the detail
+panel's fade and slide. For a player, supply a writable boolean target
+under `ctx.model.flags["expanded"]`.
 
 ### Virtual collections
 

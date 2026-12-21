@@ -1,0 +1,42 @@
+{
+  "schema": "garnet-ui-v1",
+  "root": {
+    "id": "voyage", "type": "column",
+    "style": {"width": "100%", "height": "100%", "background": "#0d1c2c", "align": "center", "justify": "center"},
+    "children": [{
+      "id": "drawer", "type": "column", "bind_motion": "expanded",
+      "style": {"width": "90%", "max_width": 436, "height": 148, "padding": 24, "gap": 8, "clip": true,
+                "background": "#20354b", "radius": 14},
+      "motion": {
+        "trigger": "flag", "fill_color": "#18505a",
+        "tracks": {
+          "height": [{"time": 0, "value": 148}, {"time": 0.45, "value": 242}],
+          "fill": [{"time": 0, "value": 0}, {"time": 0.45, "value": 1}]
+        }
+      },
+      "children": [
+        {"id": "eyebrow", "type": "label", "text": "SAILING PLAN",
+         "style": {"height": 18, "shrink": 0, "font_size": 13, "foreground": "#8fe2cb"}},
+        {"id": "destination", "type": "label", "text": "Baloa to Port Solis",
+         "style": {"height": 36, "shrink": 0, "font_size": 26, "foreground": "#f4efe0"}},
+        {"id": "expand", "type": "checkbox", "test_id": "route-details", "text": "Show route details", "bind": "expanded",
+         "style": {"height": 32, "shrink": 0, "foreground": "#f4efe0"}},
+        {"id": "details", "type": "column", "bind_motion": "expanded",
+         "style": {"height": 78, "shrink": 0, "gap": 6, "padding": 12, "radius": 8, "background": "#102b39"},
+         "motion": {
+           "trigger": "flag",
+           "tracks": {
+             "opacity": [{"time": 0, "value": 0}, {"time": 0.12, "value": 0}, {"time": 0.45, "value": 1}],
+             "y": [{"time": 0, "value": 16}, {"time": 0.45, "value": 0}]
+           }
+         },
+         "children": [
+           {"id": "departure", "type": "label", "text": "Depart from Baloa boathouse",
+            "style": {"font_size": 17, "foreground": "#ebf5f1"}},
+           {"id": "arrival", "type": "label", "text": "Follow the coast into Port Solis harbor.",
+            "style": {"font_size": 14, "foreground": "#add5db"}}
+         ]}
+      ]
+    }]
+  }
+}

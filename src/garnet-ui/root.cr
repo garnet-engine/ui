@@ -392,8 +392,8 @@ module Garnet::UI
       active = @active_scratch
       active.clear
       @layout_tree.begin_sync
-      sync_node = uninitialized Proc(Entity, Int32, Bool, Bool, Layout::WritingDirection, Tuple(Float32, Float32))
-      sync_node = ->(entity : Entity, depth : Int32, parent_vertical : Bool, displayed : Bool, inherited : Layout::WritingDirection) : Tuple(Float32, Float32) do
+      sync_node = uninitialized Proc(Entity, Int32, Bool, Bool, Bool, Layout::WritingDirection, Tuple(Float32, Float32))
+      sync_node = ->(entity : Entity, depth : Int32, parent_vertical : Bool, displayed : Bool, shown : Bool, inherited : Layout::WritingDirection) : Tuple(Float32, Float32) do
         sync_start = trace.try(&.start)
         if depth > 64 || active.size >= 10_000
           raise ArgumentError.new("UI depth/node limit exceeded (depth=#{depth}, nodes=#{active.size})")
@@ -421,7 +421,11 @@ module Garnet::UI
           live.update(entity, entity[Scroll].position)
         end
         entity[BeforeLayout]?.try(&.callback.call)
-        node_layout = layout_of(entity, style)
+        node_shown = shown && style.visible? && style.layout.display?
+        if player = entity[Motion]?.try(&.player)
+          player.prepare_layout(entity, node_shown) if player.clip.layout?
+        end
+        node_layout = layout_of(entity, style, player)
         direction = node_layout.writing_direction || inherited
         node_displayed = displayed && node_layout.display?
         horizontal_dir = node_layout.direction.row? || node_layout.direction.row_reverse?
@@ -444,7 +448,7 @@ module Garnet::UI
         sum_h = 0_f32
         max_h = 0_f32
         live_children.each do |child|
-          cw, ch = sync_node.call(child, depth + 1, child_parent_vertical, node_displayed, direction)
+          cw, ch = sync_node.call(child, depth + 1, child_parent_vertical, node_displayed, node_shown, direction)
           next unless node_displayed
           cstyle = child[Style]
           clayout = layout_of(child, cstyle)
@@ -517,7 +521,7 @@ module Garnet::UI
         trace.try(&.synced(entity, sync_start, timings)) if sync_start
         {my_min_w, my_min_h}
       end
-      sync_node.call(entity, 0, true, true, writing_direction)
+      sync_node.call(entity, 0, true, true, true, writing_direction)
       @layout_tree.prune(active)
       solve_start = Time.instant if trace
       raw_boxes = @layout_tree.calculate_view(entity, width, height, pixel_scale: pixel_scale, writing_direction: writing_direction)
@@ -542,13 +546,14 @@ module Garnet::UI
         enabled = enabled && style.enabled?
         check_outputs(entity)
         published = entity[Published]?
-        layout = layout_of(entity, style)
+        motion = entity[Motion]?.try(&.player)
+        layout = layout_of(entity, style, motion)
         direction = layout.writing_direction || inherited
         insets = ContentInsets.resolve(layout, direction)
         geometry = Box.new(box, insets, direction)
         entity << geometry unless entity[Box]? == geometry
-        if motion = entity[Motion]?.try(&.player)
-          motion.observe(entity, visible)
+        if motion
+          motion.observe(entity, visible) unless visible && motion.clip.layout?
           if visible
             motion.transform(entity, box)
             @animating ||= motion.playing?
@@ -595,6 +600,7 @@ module Garnet::UI
           range = entity[RangeControl]?
           progress = entity[ProgressIndicator]?
           decoration = entity[BoxStyle]?
+          decoration = motion.decoration(decoration, style.background, theme) if motion
           field = edit.try do |editable|
             focused = entity[Interactive]?.try(&.state.focused?) || false
             editable.frame({content_width, 1_f32}.max, {content_height, 1_f32}.max, insets.left, focused, insets.top)
@@ -875,8 +881,9 @@ module Garnet::UI
     end
 
     # *entity*'s layout, with its `Spacing` in place.
-    private def layout_of(entity : Entity, style : Style) : Layout::Style
-      entity[Spacing]?.try(&.apply(style.layout)) || style.layout
+    private def layout_of(entity : Entity, style : Style, motion = entity[Motion]?.try(&.player)) : Layout::Style
+      base = entity[Spacing]?.try(&.apply(style.layout)) || style.layout
+      motion.try(&.spacing).try(&.apply(base)) || base
     end
 
     # Notes *entity*'s element id, fingerprint and badge for the attention
