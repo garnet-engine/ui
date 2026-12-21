@@ -7,10 +7,13 @@ module Garnet::UI::Declarative
       else
         source = spec.attributes["source"].as_s
         fallback = ctx.textures[source]? || raise ArgumentError.new("Missing texture '#{source}' on #{spec.id}")
+        geometry = spec.image_geometry
+        fallback = geometry.resolve!(fallback)
         node << Semantics.new(:image)
         if (key = spec.bind) && (target = ctx.values[key]?)
           UI.bind(node, Bind.new(Apply(String).new(target) do |image, name|
-            set_image(image, spec, ctx, ctx.textures[name]? || fallback)
+            region = ctx.textures[name]?.try { |texture| geometry.resolve(texture) }
+            set_image(image, spec, ctx, region || fallback)
           end).named("Image · #{key}"))
         else
           set_image(node, spec, ctx, fallback)
@@ -23,8 +26,8 @@ module Garnet::UI::Declarative
       if spec.attributes["mask"]?
         node << graphic_paint(spec, ctx, region)
       else
-        slice = spec.number("slice").to_i
-        node << BoxStyle.new(nine_patch: Graphics::NinePatch.new(region, slice, slice, slice, slice))
+        edges = spec.image_geometry.slices
+        node << BoxStyle.new(nine_patch: Graphics::NinePatch.new(region, edges.left, edges.top, edges.right, edges.bottom))
       end
     end
 
