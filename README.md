@@ -307,6 +307,14 @@ exceed the viewport. The extent comes from immediate
 child layout boxes. `Frame#box` still reports layout coordinates, while
 `Frame#scroll_limit` reports the maximum offset for that frame.
 
+Tab and Shift+Tab scroll the focused control into view. Programmatic
+focus through `focus_by_id`, `focus_entity` or `RequestFocus` does the
+same. When a control with a stable `FocusId` is rebuilt, the router
+reveals its new position. Nested views adjust from the inside out,
+using layout boxes. A control taller than its viewport aligns at the
+top. The next layout reflects the offsets. Scrolling away from a
+focused control leaves it focused without pulling the view back.
+
 Send `router.wheel(x, y, delta_y)` in logical coordinates. A positive delta
 moves toward later items. Nested views consume the delta from the innermost
 visible view outward. Layout clamps the offset again after resizing or
