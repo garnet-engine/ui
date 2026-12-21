@@ -1,5 +1,6 @@
 require "garnet-input"
 require "./dispatch_trace"
+require "./focus_map"
 
 module Garnet::UI
   # A virtual control can reveal a destination while handling directional
@@ -893,38 +894,25 @@ module Garnet::UI
       changed = false
       process do
         prune
-        if (direction.left? || direction.right?) && (branch = @focused.try { |region| region.entity[TreeBranch]? })
-          branch.open(direction.right?)
-          changed = true
-          next
-        end
-        if (direction.up? || direction.down?) && (focused = @focused) && (palette = focused.entity[CommandPaletteControl]?)
-          palette.move(direction.up? ? -1 : 1, wrap: true)
-          changed = true
-          next
-        end
-        if (direction.up? || direction.down?) && (focused = @focused) && (numeric = focused.entity[NumericInput]?)
-          numeric.adjust(focused.entity, direction.up? ? 1 : -1)
-          changed = true
-          next
-        end
-        if divider = @focused.try { |region| region.entity[SplitDivider]? }
-          if divider.vertical? ? (direction.up? || direction.down?) : (direction.left? || direction.right?)
-            divider.adjust(direction.left? || direction.up? ? -1 : 1)
-            changed = true
-            next
+        if (focused = @focused) && (control = directional_control(focused.entity, direction))
+          case control
+          when TreeBranch
+            control.open(direction.right?)
+          when CommandPaletteControl
+            control.move(direction.up? ? -1 : 1, wrap: true)
+          when NumericInput
+            control.adjust(focused.entity, direction.up? ? 1 : -1)
+          when SplitDivider
+            control.adjust(direction.left? || direction.up? ? -1 : 1)
+          when RangeControl
+            decrease = direction.left? != focused.entity[Box].writing_direction.rtl?
+            control.adjust(focused.entity, decrease ? -1 : 1)
           end
-        end
-        if (direction.left? || direction.right?) && (focused = @focused) && (range = focused.entity[RangeControl]?)
-          decrease = direction.left? != focused.entity[Box].writing_direction.rtl?
-          range.adjust(focused.entity, decrease ? -1 : 1)
           changed = true
           next
         end
         if frame = @frame
-          if (links = @focused.try { |region| region.entity[FocusNeighbors]? }) &&
-             (id = links.targets[direction.to_s.downcase]?) &&
-             (neighbor = region_for_focus_id(frame, id)) && frame.visible_bounds(neighbor)
+          if focused && (neighbor = linked_target(frame, focused, direction))
             focus(neighbor)
             changed = true
             next
@@ -936,31 +924,7 @@ module Garnet::UI
               next
             end
           end
-          candidates = frame.entries.select { |region| frame.valid?(region) && region.interaction.not_nil!.focusable? && frame.visible_bounds(region) }
-          target = if focused = @focused
-                     center_x, center_y = focused.center
-                     best = Float64::INFINITY
-                     chosen = nil.as(Region?)
-                     candidates.each do |candidate|
-                       x, y = candidate.center
-                       dx, dy = x - center_x, y - center_y
-                       forward, across = case direction
-                                         in .left?  then {-dx, dy}
-                                         in .right? then {dx, dy}
-                                         in .up?    then {-dy, dx}
-                                         in .down?  then {dy, dx}
-                                         end
-                       next if forward <= 0
-                       score = forward.to_f64 + across.to_f64 ** 2 / forward
-                       if score < best
-                         best = score
-                         chosen = candidate
-                       end
-                     end
-                     chosen
-                   else
-                     candidates.first?
-                   end
+          target = spatial_target(focus_candidates(frame), focused, direction)
           if target
             focus(target)
             changed = true

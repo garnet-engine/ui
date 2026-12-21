@@ -782,6 +782,17 @@ menu-only screens, and `navigation: :none` when the game steers with the arrow
 keys or D-pad and only needs clickable buttons (Tab and the pointer still move
 focus). Tab is only claimed when there is something to focus.
 
+For diagnostics, call `router.directional_focus_map` after presenting a frame.
+`entry` is the current visible focus or the first eligible control. Each
+`routes[entity]` maps D-pad directions to visible destination entities in the
+active modal scope. A direction used by a widget, such as Right on a slider,
+has no outgoing edge. An unavailable explicit target falls back to the same
+spatial search as `navigate`. Inspecting the map never sends input or scrolls.
+`unreachable` contains controls with no route from the entry on that frame.
+If a reachable virtual row has a reveal callback, the result is conservatively
+empty. Building all routes can take quadratic time in the visible controls.
+Keep this out of the regular input loop.
+
 An open `Modal` (such as `Widgets.dialog`) claims its navigation, activation
 and escape keys (Tab, arrows unless `navigation: :none`, Enter, Space, Escape
 and Menu) even when they do nothing, so they never reach the game behind it.
