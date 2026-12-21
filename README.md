@@ -733,6 +733,19 @@ For headless interaction tests, require `garnet-ui/testing`. `TestDriver`
 presents real layout frames and can click by role, label or test ID, route
 keys and committed text, and advance the same timer clock as a host.
 
+To replay a slider gesture on another layout, use the presented
+frame's `pointer_target(x, y)` to identify the initial receiver. Save
+each `slider_position(entity, x, y)` against that slider, including
+captured moves beyond the track. The first fraction runs from minimum
+(0) to maximum (1) in either writing direction. The second runs from
+top to bottom. Both can extend outside that range. On replay, resolve
+the widget again and call `slider_point(entity, *position)` on the current
+frame to account for padding, transforms and writing direction.
+Check `pointer_target` there before pressing, since another widget may
+cover it. A captured move can cross a different widget. The endpoint at
+the right edge of an unpadded slider lies outside its half-open hit area.
+Missing, stale or unusable slider tracks return `nil`.
+
 Build the desktop gallery with `scripts/check-composition example-gallery`
 and run `"${TMPDIR:-/tmp}/garnet-ui-gallery"`. Set
 `GARNET_UI_GALLERY_SMOKE=1` to render three frames in a hidden window and
