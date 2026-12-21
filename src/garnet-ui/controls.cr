@@ -63,6 +63,14 @@ module Garnet::UI
       entity[Amount]?.try(&.value) || minimum
     end
 
+    # Share the exact input axis with pointer recording, including RTL.
+    protected def fraction_at(box : Box, width : Float32, x : Float32) : Float32?
+      track = width - box.insets.horizontal
+      return unless track > 0 && x.finite?
+      fraction = (x - box.insets.left) / track
+      box.writing_direction.rtl? ? 1_f32 - fraction : fraction
+    end
+
     def set_fraction(entity : Entity, fraction : Float32) : Nil
       set(entity, (minimum.to_f64 + fraction.clamp(0_f32, 1_f32) * (maximum.to_f64 - minimum)).to_f32)
     end
@@ -96,6 +104,35 @@ module Garnet::UI
     end
   end
 
+  class Frame
+    # Logical position along the track and vertical fraction of the control.
+    # Retain overshoot so releasing outside does not turn into a click.
+    def slider_position(entity : Entity, x : Float32, y : Float32) : Tuple(Float32, Float32)?
+      region = slider_region(entity) || return
+      point = region.local(x, y) || return
+      along = entity[RangeControl].fraction_at(entity[Box], region.width, point[0]) || return
+      across = point[1] / region.height
+      {along, across} if along.finite? && across.finite?
+    end
+
+    # Invert slider_position on the current layout. Check pointer_target
+    # before pressing. Captured moves can cross other controls.
+    def slider_point(entity : Entity, along : Float32, across : Float32 = 0.5_f32) : Tuple(Float32, Float32)?
+      region = slider_region(entity) || return
+      box = entity[Box]
+      track = region.width - box.insets.horizontal
+      return unless track > 0
+      along = 1_f32 - along if box.writing_direction.rtl?
+      x, y = region.matrix.transform(box.insets.left + along * track, region.height * across)
+      {x, y} if x.finite? && y.finite?
+    end
+
+    private def slider_region(entity)
+      region = region_for(entity) || return
+      region if valid?(region) && region.height > 0 && entity[RangeControl]? && entity[Box]?
+    end
+  end
+
   module Widgets
     # A checkbox whose `Checked` starts as *checked*; clicking toggles it.
     def self.checkbox(label : Label? = nil, style : Style = control_style, *, checked : Bool = false) : Entity
@@ -120,11 +157,7 @@ module Garnet::UI
         state.on(kind) do |event|
           point = event.local_position
           if state.pressed? && point && event.target_width > 0
-            box = node[Box]
-            width = event.target_width - box.insets.horizontal
-            next unless width > 0
-            fraction = (point[0] - box.insets.left) / width
-            fraction = 1_f32 - fraction if box.writing_direction.rtl?
+            fraction = control.fraction_at(node[Box], event.target_width, point[0]) || next
             event.defer { control.set_fraction(node, fraction) }
           end
         end

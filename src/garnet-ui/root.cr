@@ -273,6 +273,12 @@ module Garnet::UI
       [] of Entity
     end
 
+    # The interactive target under a pointer in frame coordinates, after
+    # clipping, transforms, modal filtering and paint order.
+    def pointer_target(x : Float32, y : Float32) : Entity?
+      hit(x, y).try(&.entity)
+    end
+
     protected def hit(x : Float32, y : Float32) : Region?
       return nil unless x >= 0 && x < width && y >= 0 && y < height
       @eligible_interactive_regions.reverse_each do |region|
