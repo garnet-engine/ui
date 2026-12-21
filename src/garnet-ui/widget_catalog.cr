@@ -1,3 +1,5 @@
+require "./image_geometry"
+
 require "./widget_property"
 
 module Garnet::UI::Declarative
@@ -18,7 +20,7 @@ module Garnet::UI::Declarative
       "spacer"      => WidgetDefinition.new("Layout", [] of String),
       "label"       => WidgetDefinition.new("Content", TEXT + %w[format]),
       "rich_text"   => WidgetDefinition.new("Content", %w[markup locale_key bind]),
-      "image"       => WidgetDefinition.new("Content", %w[source slice mask bind]),
+      "image"       => WidgetDefinition.new("Content", %w[source crop slice mask bind]),
       "shape"       => WidgetDefinition.new("Content", %w[shape gradient_end]),
       "progress"    => WidgetDefinition.new("Content", RANGE + %w[divisor bind_divisor warning_below_percent warning_color]),
       "button"      => WidgetDefinition.new("Controls", TEXT + %w[action navigate format bind_selected drop_collection]),
@@ -113,6 +115,12 @@ module Garnet::UI::Declarative
   end
 
   class NodeSpec
+    @image_geometry : ImageGeometry?
+
+    def image_geometry : ImageGeometry
+      @image_geometry || raise ArgumentError.new("#{@id} is not an image")
+    end
+
     def number(key, fallback = 0_f32)
       @attributes[key]?.try { |v| v.raw.as(Int64 | Float64).to_f32 } || fallback
     end
@@ -219,8 +227,7 @@ module Garnet::UI::Declarative
     private def validate_graphic
       if @type == "image"
         raise ArgumentError.new("Missing texture source on #{@id}") if @attributes["source"]?.try(&.as_s.presence).nil?
-        raise ArgumentError.new("Invalid image slice on #{@id}") if (@attributes["slice"]?.try(&.as_i) || 0) < 0
-        raise ArgumentError.new("Cannot mask a sliced image") if @attributes["mask"]? && number("slice") > 0
+        @image_geometry = ImageGeometry.new(@attributes, @id)
       end
       key = @type == "image" ? "mask" : "shape"
       if kind = @attributes[key]?

@@ -939,8 +939,27 @@ controls. The [designer specs](spec/designer_spec.cr) exercise each control.
   or rectangle with the style's border and background. Use a `shape` node
   for the same geometry without an image. Its `shape` defaults to rectangle
   and `gradient_end` adds a horizontal fade to a second token or color.
-- For rectangular images without masks, set `slice` to the inset
-  in source pixels for a nine-patch. The content importer reports image and
+- An optional `crop` selects a rectangle in whole source pixels, relative
+  to the top-left of the upright texture region. The rectangle must have
+  positive width and height and fit inside that region. The same crop
+  applies to masked portraits and to every bound replacement. A replacement
+  that cannot fit the crop or borders falls back to the authored source.
+- For rectangular images without masks, `slice` accepts a uniform inset
+  or separate nonnegative insets for each edge. Missing edges default
+  to zero. The borders must fit inside the cropped area. For example,
+  this panel stretches the interior while keeping its 6 pixel left and
+  10 pixel right borders fixed.
+
+  ```json
+  {
+    "type": "image", "id": "frame", "source": "menu_atlas",
+    "crop": {"x": 16, "y": 8, "width": 64, "height": 48},
+    "slice": {"left": 6, "top": 5, "right": 10, "bottom": 8},
+    "style": {"width": 240, "height": 120}
+  }
+  ```
+
+  The content importer reports image and
   theme dependencies. Use `role`, `accessible_name`, `tooltip` and `test_id`
   to expose controls to players and automation.
 

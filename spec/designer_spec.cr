@@ -1075,3 +1075,57 @@ describe "Route drawer example" do
     driver.try(&.close)
   end
 end
+
+describe "UI source pixels" do
+  it "crops relative to an atlas entry before building asymmetric nine-patch geometry" do
+    ctx = design_context
+    texture = Garnet::Graphics::Texture.new(Garnet::Graphics::Image.new(64, 48, Bytes.new(64*48*4)))
+    ctx.textures["atlas"] = Garnet::Graphics::TextureRegion.new(texture, 12, 10, 36, 28)
+    doc = design_doc({id: "frame", type: "image", source: "atlas", crop: {x: 4, y: 2, width: 24, height: 16},
+                      slice: {left: 5, top: 2, right: 3, bottom: 4}})
+    node, scope = doc.instantiate(ctx)
+    patch = (node[DUI::BoxStyle].nine_patch || fail("No patch"))
+    patch.region.should eq(Garnet::Graphics::TextureRegion.new(texture, 16, 12, 24, 16))
+    {patch.left, patch.top, patch.right, patch.bottom}.should eq({5, 2, 3, 4})
+    {1, 2, 3}.each do |scale|
+      mesh = patch.mesh(72 * scale, 40 * scale)
+      mesh.positions[2].should eq(5)
+      mesh.positions[4].should eq(72 * scale - 3)
+    end
+  ensure
+    scope.try(&.close)
+  end
+
+  it "keeps the crop upright on packed rotations and falls back when a bound source is too small" do
+    ctx = design_context
+    texture = Garnet::Graphics::Texture.new(Garnet::Graphics::Image.new(64, 48, Bytes.new(64*48*4)))
+    ctx.textures["base"] = Garnet::Graphics::TextureRegion.new(texture, 2, 3, 24, 32, rotated: true)
+    ctx.textures["small"] = Garnet::Graphics::TextureRegion.new(texture, 0, 0, 7, 7)
+    ctx.textures["big"] = Garnet::Graphics::TextureRegion.new(texture)
+    value = "big"
+    ctx.values["avatar"] = DUI::ComputedTarget(String).new { value }
+    doc = design_doc({id: "portrait", type: "image", source: "base", bind: "avatar", crop: {x: 6, y: 4, width: 18, height: 12}})
+    node, _ = doc.instantiate(ctx)
+    driver = DUI::TestDriver.new(node, 64_f32, 64_f32)
+    (node[DUI::BoxStyle].nine_patch || fail("No patch")).region.should eq(Garnet::Graphics::TextureRegion.new(texture, 6, 4, 18, 12))
+    value = "small"
+    driver.refresh
+    (node[DUI::BoxStyle].nine_patch || fail("No patch")).region.should eq(Garnet::Graphics::TextureRegion.new(texture, 10, 9, 12, 18, rotated: true))
+  ensure
+    driver.try(&.root.close)
+  end
+
+  it "rejects malformed geometry and prevents sampling adjacent atlas entries" do
+    base = {type: "image", id: "portrait", source: "base"}
+    expect_raises(ArgumentError, /crop/) { design_doc(base.merge({crop: {x: 0, y: 0, width: 0, height: 10}})) }
+    expect_raises(ArgumentError, /crop/) { design_doc(base.merge({crop: {x: 0.5, width: 4, height: 2}})) }
+    expect_raises(ArgumentError, /slice/) { design_doc(base.merge({slice: {right: -1}})) }
+    expect_raises(ArgumentError, /slice/) { design_doc(base.merge({slice: {left: 3}, mask: "circle"})) }
+    expect_raises(ArgumentError, /slice/) { design_doc(base.merge({slice: 3, crop: {x: 0, y: 1, width: 5, height: 9}})) }
+    ctx = design_context
+    texture = Garnet::Graphics::Texture.new(Garnet::Graphics::Image.new(32, 32, Bytes.new(32*32*4)))
+    ctx.textures["base"] = Garnet::Graphics::TextureRegion.new(texture, 2, 2, 8, 8)
+    doc = design_doc(base.merge({mask: "diamond", crop: {x: 1, y: 0, width: 8, height: 8}}))
+    expect_raises(ArgumentError, /portrait/) { doc.instantiate(ctx) }
+  end
+end
