@@ -36,7 +36,7 @@ module Garnet::UI::Declarative
     }
     STYLE_KEYS = %w[direction writing_direction padding_start padding_end margin_start margin_end
       align justify width height min_width max_width min_height max_height basis
-      wrap absolute x y gap grow shrink padding padding_top padding_left padding_right padding_bottom
+      wrap absolute pin_right pin_bottom x y gap grow shrink padding padding_top padding_left padding_right padding_bottom
       margin margin_top margin_left margin_right margin_bottom border radius border_color font_size
       text_align text_direction text_wrap line_height max_lines font_family
       background foreground visible clip enabled opacity border_left border_right border_top border_bottom]
@@ -70,7 +70,7 @@ module Garnet::UI::Declarative
       case key
       when "text_align", "text_direction", "text_wrap", "line_height", "max_lines", "font_family"
         check_text(key, value)
-      when "wrap", "visible", "clip", "enabled", "absolute"
+      when "wrap", "visible", "clip", "enabled", "absolute", "pin_right", "pin_bottom"
         value.as_bool
       when "min_width", "min_height", "max_width", "max_height", "basis", "width", "height"
         length = value.to_s.rchop('%').to_f32?

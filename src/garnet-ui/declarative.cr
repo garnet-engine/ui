@@ -246,6 +246,8 @@ module Garnet::UI
           margin_start: scalar("margin_start"), margin_end: scalar("margin_end"),
           min_width: dimension("min_width"), max_width: dimension("max_width"),
           min_height: dimension("min_height"), max_height: dimension("max_height"), basis: dimension("basis"),
+          pin_right: @extra["pin_right"]?.try(&.as_bool) || false,
+          pin_bottom: @extra["pin_bottom"]?.try(&.as_bool) || false,
           absolute: @extra["absolute"]?.try(&.as_bool) || false, wrap: @extra["wrap"]?.try(&.as_bool) || false,
           x: scalar("x") || 0, y: scalar("y") || 0,
           padding_left: scalar("padding_left"), padding_right: scalar("padding_right"),
