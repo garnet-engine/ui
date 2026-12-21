@@ -361,6 +361,14 @@ preserve snapshot order. Moving a group keeps its descendants together,
 even when the group itself has no semantic role. This leaves drawing, hit
 testing, Tab and directional focus unchanged.
 
+For pointer automation, `frame.rich_link_point(entity, target)` looks for a
+clickable point on the named link in the current rich caption. Pass the
+returned frame coordinates to the router. It checks shaped runs and icons
+after wrapping, truncation and clipping, and verifies the pointer target.
+It returns `nil` when it cannot find an exposed point. It never scrolls or
+fires the callback. Keep targets distinct when links represent different
+actions.
+
 Give an element `RequestFocus` to move keyboard focus to it from UI code
 that has no router: the next `Router#present` of a frame where it is
 visible and focusable focuses it and removes the marker.
