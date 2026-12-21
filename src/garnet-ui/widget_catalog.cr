@@ -218,6 +218,11 @@ module Garnet::UI::Declarative
       check_collection if @type == "collection"
       %w[bind_visible bind_enabled bind_selected bind_divisor drop_collection tooltip accessible_name navigate format].each { |key| @attributes[key]?.try(&.as_s) }
       %w[initial_focus modal checked multiline].each { |key| @attributes[key]?.try(&.as_bool) }
+      if order = @attributes["reading_order"]?
+        unless (value = order.as_i64?) && Int32::MIN <= value <= Int32::MAX
+          raise ArgumentError.new("reading_order on #{@id} must be a signed 32-bit integer")
+        end
+      end
       if links = @attributes["focus"]?
         links.as_h.each do |direction, target|
           raise ArgumentError.new("Invalid focus direction on #{@id}") unless direction.in?("left", "right", "up", "down")

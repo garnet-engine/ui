@@ -101,6 +101,9 @@ module Garnet::UI
 
       private def decorate(entity, spec, ctx, scope)
         attrs = spec.attributes
+        if order = attrs["reading_order"]?
+          entity << ReadingOrder.new(order.as_i)
+        end
         semantics = entity[Semantics]?
         role = attrs["role"]?.try { |value| Role.parse(value.as_s) }
         label = attrs["accessible_name"]?.try(&.as_s)

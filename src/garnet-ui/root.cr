@@ -884,18 +884,25 @@ module Garnet::UI
             scroll.position.offset = offset
           end
           has_z = false
+          ordered = false
           entity.children.each do |child|
             next if child.dead?
-            if child[Scene::Components::Z]?
-              has_z = true
-              break
-            end
+            has_z ||= !!child[Scene::Components::Z]?
+            ordered ||= !!child[ReadingOrder]?
+            break if has_z && ordered
           end
-          if has_z
+          if has_z || ordered
             children = entity.children.each_with_index.to_a.reject { |pair| pair[0].dead? }
-            children.sort_by { |pair| {-(pair[0][Scene::Components::Z]?.try(&.z) || 0_f32), pair[1]} }.each do |pair|
-              publish.call(pair[0], region, world, child_clips, true, enabled, offset, direction)
+            children.sort_by! { |pair| {-(pair[0][Scene::Components::Z]?.try(&.z) || 0_f32), pair[1]} } if has_z
+            spans = [] of Tuple(Int32, Int32, Int32) if ordered
+            children.each do |child, _|
+              first = accessibility.size
+              publish.call(child, region, world, child_clips, true, enabled, offset, direction)
+              if spans && accessibility.size > first
+                spans << {child[ReadingOrder]?.try(&.value) || 0, first, accessibility.size - first}
+              end
             end
+            order_accessibility(accessibility, spans) if spans && spans.size > 1
           else
             entity.children.each do |child|
               next if child.dead?
@@ -941,6 +948,20 @@ module Garnet::UI
       observed_bounds.each { |observer, rect| Bounds.record(observer, rect) }
       @bounds = observed_bounds.keys
       frame
+    end
+
+    # Break ties by the original start offset. Each contiguous span contains
+    # the already ordered descendants of one child, even for unnamed groups.
+    private def order_accessibility(nodes, spans)
+      first = spans.first[1]
+      original = nodes[first..]
+      cursor = first
+      spans.sort!.each do |_, offset, count|
+        count.times do |index|
+          nodes[cursor] = original[offset - first + index]
+          cursor += 1
+        end
+      end
     end
 
     # Brings what *entity* derives from its components up to date before
