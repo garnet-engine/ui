@@ -928,6 +928,10 @@ controls. The [designer specs](spec/designer_spec.cr) exercise each control.
   `sizes.phone` style last. Recreate the document when the size class changes.
   Layout includes wrap, absolute x/y, min/max dimensions, basis and per-edge
   padding and margins. Each border edge accepts a width and color object.
+  With `absolute: true`, signed x/y insets start at the left and top.
+  Set `pin_right: true` or `pin_bottom: true` to measure inward from the
+  corresponding physical edge instead, even in right-to-left layouts.
+  These booleans can also be overridden in a size class.
 - Set `states` to paint overrides keyed by hover, pressed, focus, selected
   or disabled. A positive `transition_ms` interpolates box paint on the
   retained clock. Pass `reduced_motion: true` for immediate changes.

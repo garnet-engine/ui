@@ -18,6 +18,28 @@ private def design_doc(root)
 end
 
 describe Designer::Document do
+  it "keeps HUD pins physical across resizes, RTL and intrinsic toolbar wrapping" do
+    root, _ = design_doc({id: "hud", type: "panel", style: {writing_direction: "rtl"}, children: [
+      {id: "badge", type: "button", test_id: "badge", text: "Map",
+       style: {absolute: true, width: 80, height: 44, pin_right: true, pin_bottom: true, x: 12, y: 8}},
+      {id: "actions", type: "row", style: {width: "100%", wrap: true, gap: 8}, children: [
+        {id: "use", type: "button", test_id: "use", text: "Use", style: {width: 100, height: 44}},
+        {id: "save", type: "button", test_id: "save", text: "Save", style: {width: 100, height: 44}},
+      ]},
+    ]}).instantiate(design_context)
+    driver = DUI::TestDriver.new(root, 320_f32, 180_f32)
+    bounds = ->(frame : DUI::Frame, key : String) { frame.accessibility.find!(&.test_id.==(key)).bounds }
+    wide = driver.frame
+    bounds.call(wide, "badge").should eq(Garnet::Layout::Rect.new(228, 128, 80, 44))
+    bounds.call(wide, "save").y.should eq(bounds.call(wide, "use").y)
+    narrow = driver.root.layout(184_f32, 240_f32)
+    bounds.call(narrow, "badge").should eq(Garnet::Layout::Rect.new(92, 188, 80, 44))
+    bounds.call(narrow, "save").y.should eq(bounds.call(narrow, "use").y + 52)
+    narrow.elements.find!(&.[1].==("actions"))[3].height.should eq(96)
+  ensure
+    driver.try(&.root.close)
+  end
+
   it "honors scroll visibility, enabled state and clipping" do
     doc = design_doc({type: "column", id: "hud", children: [
       {type: "scroll_view", id: "hidden", style: {visible: false, height: 24}, children: [{type: "button", id: "play", test_id: "play", text: "Play"}]},
