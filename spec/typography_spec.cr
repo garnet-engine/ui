@@ -116,3 +116,56 @@ describe "Caption geometry" do
     para.link_at(para.lines.first.x + 1, 8_f32).should be_nil
   end
 end
+
+describe "visible rich link points" do
+  it "resolves a mixed-script link and a linked icon through actual padded pointer hits" do
+    arabic = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::ARABIC))
+    family = Garnet::Text::FontFamily.new(type_family.fonts + [arabic.as(Garnet::Text::Font)])
+    fonts = Garnet::Text::RichFontSet.new(family, icons: {"star" => Garnet::Vector::Path.rect(0, 0, 16, 16)})
+    label = TypeUI::RichLabel.markup("سلام <link=star><icon=star/></link> <link=port>Port Solis</link>", fonts, 19)
+    actions = [] of String
+    node = TypeUI::Widgets.rich_text(label, TypeUI::Style.new(Garnet::Layout::Style.new(padding: 18))) { |id| actions << id }
+    driver = TypeUI::TestDriver.new(node, 240_f32, 120_f32)
+    %w[port star].each do |key|
+      point = driver.frame.rich_link_point(node, key) || fail("Missing #{key}")
+      driver.pointer_click(*point)
+    end
+    actions.should eq(%w[port star])
+    driver.frame.rich_link_point(node, "missing").should be_nil
+  ensure
+    driver.try(&.close)
+  end
+
+  it "uses the exposed part of a line when its center is clipped by a scroll view" do
+    label = TypeUI::RichLabel.markup("<link=port>Port Solis</link>", type_family, 24)
+    scroll = TypeUI::Widgets.scroll_view
+    actions = [] of String
+    style = TypeUI::Style.new(Garnet::Layout::Style.new(width: 180, height: 90, shrink: 0))
+    node = TypeUI::Widgets.rich_text(label, style) { |id| actions << id }
+    scroll << node
+    driver = TypeUI::TestDriver.new(scroll, 180_f32, 40_f32)
+    scroll[TypeUI::Scroll].position.offset = label.paragraph(180_f32).lines.first.height - 5
+    point = driver.refresh.rich_link_point(node, "port") || fail("Missing exposed link")
+    driver.pointer_click(*point)
+    actions.should eq(["port"])
+    scroll[TypeUI::Scroll].position.offset += 6
+    driver.refresh.rich_link_point(node, "port").should be_nil
+  ensure
+    driver.try(&.close)
+  end
+
+  it "does not target links hidden by truncation or an overlapping button" do
+    label = TypeUI::RichLabel.markup("<link=map>Map</link>\n<link=hidden>Hidden</link>", type_family, 18,
+      typography: TypeUI::Typography.new(max_lines: 1))
+    root = TypeUI::Widgets.panel(TypeUI::Style.new)
+    node = TypeUI::Widgets.rich_text(label, TypeUI::Style.new(Garnet::Layout::Style.new(width: 180, height: 80))) { |_| fail("Unexpected activation") }
+    root << node
+    driver = TypeUI::TestDriver.new(root, 200_f32, 100_f32)
+    driver.frame.rich_link_point(node, "map").should_not be_nil
+    driver.frame.rich_link_point(node, "hidden").should be_nil
+    root << TypeUI::Widgets.button(style: TypeUI::Style.new(Garnet::Layout::Style.new(width: 180, height: 80).as_absolute))
+    driver.refresh.rich_link_point(node, "map").should be_nil
+  ensure
+    driver.try(&.close)
+  end
+end

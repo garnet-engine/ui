@@ -234,6 +234,48 @@ module Garnet::UI
     end
   end
 
+  class Frame
+    # Resolve a semantic link against the shaped, possibly ellipsized caption.
+    # The same target can span several lines, faces, directions or inline icons.
+    def rich_link_point(entity : Entity, target : String) : Tuple(Float32, Float32)?
+      region = region_for(entity) || return
+      return unless valid?(region)
+      caption = entity[RichCaption]? || return
+      return unless caption.on_link
+      insets = entity[Box].insets
+      width = {region.width - insets.horizontal, 1_f32}.max
+      paragraph = caption.label.paragraph(width)
+      clip = local_link_clip(region) || return
+      paragraph.link_regions.each do |key, x, y, run_width, line_height|
+        next unless key == target
+        left = {clip.x - insets.left, x, 0_f32}.max
+        right = {clip.x + clip.width - insets.left, x + run_width, width}.min
+        top = {clip.y - insets.top, y, 0_f32}.max
+        bottom = {clip.y + clip.height - insets.top, y + line_height}.min
+        next if left >= right || top >= bottom
+        # Verify the hit against the actual clip shapes, overlays and modal.
+        {0.5_f32, 0.1_f32, 0.9_f32}.each do |along|
+          px = left + (right - left) * along
+          py = (top + bottom) / 2
+          next unless paragraph.link_at(px, py) == target
+          point = region.matrix.transform(insets.left + px, insets.top + py)
+          return point if pointer_target(*point).same?(entity)
+        end
+      end
+      nil
+    end
+
+    private def local_link_clip(region)
+      box = visible_bounds(region) || return
+      points = { {box.x, box.y}, {box.x + box.width, box.y},
+                {box.x, box.y + box.height}, {box.x + box.width, box.y + box.height} }
+      local = points.map { |point| region.local(*point) || return }
+      left, right = local.minmax_of(&.[0])
+      top, bottom = local.minmax_of(&.[1])
+      Layout::Rect.new(left, top, right - left, bottom - top)
+    end
+  end
+
   module Widgets
     def self.rich_text(label : RichLabel, style : Style = Style.new(clip: true)) : Entity
       entity = panel(style)
