@@ -632,3 +632,87 @@ describe U::DispatchTrace do
     ui.try(&.close)
   end
 end
+
+describe "directional focus map" do
+  it "matches explicit and spatial moves without changing focus or invoking reveal" do
+    ui, root, top, router = ui_fixture
+    middle = U::Widgets.button(style: top[U::Style])
+    last = U::Widgets.button(style: top[U::Style])
+    root << middle
+    root << last
+    top << U::FocusId.new("top")
+    last << U::FocusId.new("last")
+    top << U::FocusNeighbors.new({"down" => "last"})
+    last << U::FocusNeighbors.new({"up" => "top"})
+    router.present(ui.layout(200_f32, 150_f32))
+    map = router.directional_focus_map
+    router.focused?.should be_false
+    map.entry.should eq(top)
+    map.unreachable.to_a.should eq([middle])
+    map.routes[top][U::FocusDirection::Down].should eq(last)
+    map.routes[middle][U::FocusDirection::Up].should eq(top)
+    router.navigate(:down)
+    router.navigate(:down)
+    router.focused_id.should eq("last")
+    last << U::FocusNeighbors.new({"up" => "missing"})
+    router.directional_focus_map.unreachable.should be_empty
+    router.navigate(:up)
+    middle[U::Interactive].state.focused?.should be_true
+    middle << U::FocusReveal.new { |_| raise "Inspection must not scroll" }
+    dynamic = router.directional_focus_map
+    dynamic.routes[middle].should be_empty
+    dynamic.unreachable.should be_empty
+    top << U::FocusReveal.new { |_| raise "Snapshot already taken" }
+    map.unreachable.to_a.should eq([middle])
+  ensure
+    router.try &.close
+    ui.try &.close
+  end
+
+  it "falls back to a visible row when the explicit destination is clipped" do
+    scroll = U::Widgets.scroll_view
+    rows = Array.new(3) do |index|
+      row = U::Widgets.button(style: U::Style.new(layout: L::Style.new(height: 30, shrink: 0)))
+      row << U::FocusId.new("row#{index}")
+      scroll << row
+      row
+    end
+    rows.first << U::FocusNeighbors.new({"down" => "row2"})
+    ui = U::Root.new(scroll)
+    router = U::Router.new
+    router.present(ui.layout(120_f32, 45_f32))
+    map = router.directional_focus_map
+    map.routes.keys.should eq(rows.first(2))
+    map.routes[rows.first][U::FocusDirection::Down].should eq(rows[1])
+    router.tab
+    router.navigate(:down)
+    router.focused_id.should eq("row1")
+  ensure
+    router.try &.close
+    ui.try &.close
+  end
+
+  it "respects modal scope and directions consumed by a slider" do
+    ui, root, outside, router = ui_fixture
+    dialog = U::Widgets.panel(U::Style.new)
+    dialog << U::Modal.new
+    slider = U::Widgets.slider(0.5_f32, step: 0.1_f32, style: outside[U::Style])
+    slider << U::FocusNeighbors.new({"right" => "next"})
+    other = U::Widgets.button(style: outside[U::Style])
+    other << U::FocusId.new("next")
+    dialog << slider
+    dialog << other
+    root << dialog
+    router.present(ui.layout(200_f32, 200_f32))
+    router.tab unless router.focused?
+    map = router.directional_focus_map
+    map.routes.keys.should eq([slider, other])
+    map.routes[slider].keys.should eq([U::FocusDirection::Down])
+    slider[U::Amount].value.should eq(0.5_f32)
+    router.navigate(:right).should be_true
+    slider[U::Amount].value.should be > 0.5_f32
+  ensure
+    router.try &.close
+    ui.try &.close
+  end
+end
