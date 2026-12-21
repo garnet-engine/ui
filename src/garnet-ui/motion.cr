@@ -1,7 +1,10 @@
 module Garnet::UI
   # Curves share the animation editor's time units, interpolation and tangents.
   class MotionClip
-    CHANNELS = %w[x y rotation scale_x scale_y opacity]
+    LAYOUT   = %w[width height padding gap]
+    CHANNELS = %w[x y rotation scale_x scale_y opacity fill] + LAYOUT
+    getter? layout : Bool
+    getter fill_color : (Garnet::Color | Symbol)?
     TRIGGERS = %w[enter hover press focus selected flag manual]
     getter tracks : Hash(String, Animation::Curve)
     getter trigger : String
@@ -18,13 +21,28 @@ module Garnet::UI
         curve.keys.each { |key| validate(name, key) }
         {name, curve}
       end
+      @layout = LAYOUT.any? { |name| @tracks.has_key?(name) }
+      if @tracks.has_key?("fill")
+        color = data["fill_color"]?.try(&.as_s) || "accent"
+        @fill_color = resolve_fill(color)
+      end
       @duration = @tracks.values.max_of?(&.keys.last.time) || 0.0
       raise ArgumentError.new("Motion needs a key after time zero") unless @duration > 0
     end
 
+    private def resolve_fill(color)
+      if color.starts_with?('#')
+        return Text::RichText.parse_hex_color(color) || raise ArgumentError.new("Invalid motion color '#{color}'")
+      end
+      token = ThemeAsset::KNOWN_TOKENS[color]?
+      return token if token && Theme.dark.color?(token)
+      raise ArgumentError.new("Unknown motion color '#{color}'")
+    end
+
     private def validate(name, key)
       range = case name
-              when "opacity"            then 0.0..1.0
+              when "opacity", "fill"    then 0.0..1.0
+              when .in?(LAYOUT)         then 0.0..1e6
               when "scale_x", "scale_y" then 0.001..1000.0
               else                           -1e6..1e6
               end
@@ -119,6 +137,7 @@ module Garnet::UI
       return if names == @muted
       @muted = names.try(&.dup)
       @pose = nil
+      @spacing_time = nil
     end
 
     private def sample(name, fallback = 0_f32)
@@ -129,7 +148,34 @@ module Garnet::UI
       sample("opacity", 1_f32).clamp(0_f32, 1_f32)
     end
 
-    # Compose around the layout box's center. Layout and sibling positions stay fixed.
+    # Sample once per pose, before measurement. The same overrides apply to
+    # parent minimums, the solver, content insets and pointer geometry.
+    @spacing_time : Float64?
+    getter spacing : Spacing?
+
+    def prepare_layout(entity, visible) : Nil
+      observe(entity, visible)
+      return if @spacing_time == time
+      @spacing_time = time
+      @spacing = Spacing.new(width: length("width"), height: length("height"),
+        padding: length("padding"), gap: length("gap"))
+    end
+
+    private def length(name)
+      return unless clip.tracks.has_key?(name)
+      return if @muted.try(&.includes?(name))
+      sample(name).clamp(0_f32, 1e6_f32)
+    end
+
+    # Blend over the current theme or interaction state without changing it.
+    def decoration(base : BoxStyle?, background, theme)
+      color = clip.fill_color || return base
+      amount = sample("fill").clamp(0_f32, 1_f32)
+      return base if amount.zero?
+      (base || BoxStyle.new).mix_fill(background, color, amount, theme)
+    end
+
+    # Compose around the solved box's center. Only layout tracks move siblings.
     def transform(entity, box) : Nil
       pose = {time, box.width, box.height}
       return if pose == @pose

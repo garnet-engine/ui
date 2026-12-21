@@ -172,6 +172,10 @@ module Garnet::UI
       @borders = {top, right, bottom, left}
     end
 
+    def mix_fill(background, target : Paint, amount : Float32, theme : Theme) : self
+      copy_with(fill: mix_paint(fill || background, target, amount, theme))
+    end
+
     def interpolate(target : self, amount : Float32, theme : Theme) : self
       return self if amount <= 0
       return target if amount >= 1
