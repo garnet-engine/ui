@@ -134,6 +134,14 @@ drag-over events are omitted unless `moves: true` is passed. Use
 `trace.paused = true` to freeze, `trace.clear` to discard history, or
 `router.trace = nil` to detach. No trace is installed by default.
 
+For declarative screens, pass a fresh `Garnet::UI::Declarative::StyleTrace`
+as `style_trace:` to `Document.from_any` or `Document.from_json`. Each entry
+identifies the expanded widget, applied class, matching size rule or
+component style patch, and elapsed merge time. Shadowed declarations still
+cost time. Unmatched sizes, plain inline declarations, layout and paint are
+excluded. Small timings include clock overhead. Omit the trace in gameplay
+to skip clock reads and sample storage.
+
 Pass `trace: Garnet::UI::LayoutTrace.new` to `Root#layout` to profile a
 single CPU pass. Keep the trace to read `entries` after layout. Each entry
 identifies the widget by name and test ID. Its `sync` duration covers
@@ -236,7 +244,9 @@ panels, split panes and mode views alike: whatever one `Router` presents.
   `DragEnter`, `DragOver` on each move, `DragLeave`, and `Drop` on
   release, each with `Event#payload`; it carries the `DragOver` marker
   (`:drag_over` in stylesheets) meanwhile. The source gets `DragStart`
-  and `DragEnd` (`Event#dropped?`). Escape or losing focus cancels.
+  and `DragEnd` (`Event#dropped?`). Escape cancels before dismissing
+  an overlay. Losing focus or detaching the source also cancels the drag,
+  even if its destination remains mounted.
 * `Router#drag` is the `DragSession` in progress (payload, source,
   position and target), for hosts that draw a label by the pointer.
   `Router#cursor` shows `Hand` over a target and `Forbidden` elsewhere.

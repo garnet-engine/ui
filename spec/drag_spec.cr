@@ -69,6 +69,44 @@ describe "UI drag and drop" do
     driver.close
   end
 
+  it "cancels before dismissing an overlay so release cannot commit the old drag" do
+    root, tile, folder, _, _ = drag_row
+    dismissed = false
+    root << DragUI::Dismissible.new(false) { dismissed = true; nil }
+    tile << DragUI::Draggable.new(-> { DragUI::DragPayload.new("assets", ["pearl"]).as(DragUI::DragPayload?) })
+    driver = DragUI::TestDriver.new(root, 300, 100)
+    events = watch_drag(folder)
+    driver.router.move(50, 50)
+    driver.router.down
+    driver.router.move(150, 50)
+    driver.router.escape.should be_true
+    dismissed.should be_true
+    driver.router.drag.should be_nil
+    driver.router.up
+    folder[DragUI::DragOver]?.should be_nil
+    events.should eq(["drag_enter:pearl", "drag_over:pearl", "drag_leave:pearl"])
+  ensure
+    driver.try(&.close)
+  end
+
+  it "cancels when a new frame has detached the source but retains the target" do
+    root, tile, folder, _, _ = drag_row
+    tile << DragUI::Draggable.new(-> { DragUI::DragPayload.new("assets", ["pearl"]).as(DragUI::DragPayload?) })
+    driver = DragUI::TestDriver.new(root, 300, 100)
+    events = watch_drag(folder)
+    driver.router.move(50, 50)
+    driver.router.down
+    driver.router.move(150, 50)
+    root.delete(tile)
+    driver.refresh
+    driver.router.drag.should be_nil
+    driver.router.up
+    events.should_not contain("drop:pearl")
+    folder[DragUI::DragOver]?.should be_nil
+  ensure
+    driver.try(&.close)
+  end
+
   it "skips targets that refuse the payload and cancels with Escape" do
     root, tile, folder, _inner, files = drag_row
     tile << DragUI::Draggable.new(-> { DragUI::DragPayload.new("assets", ["locked"]).as(DragUI::DragPayload?) })
