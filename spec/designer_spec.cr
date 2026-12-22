@@ -144,6 +144,31 @@ describe "Authored controls" do
 end
 
 describe Designer::Templates do
+  it "attributes only applied style rules to expanded IDs without changing the result" do
+    json = <<-JSON
+      {"schema":"garnet-ui-v1","styles":{"tile":{"width":64}},
+       "components":{"card":{"root":{"id":"base","type":"row","children":[
+        {"id":"icon","type":"panel","class":"tile","sizes":{"desktop":{"width":90},"phone":{"width":40}}}]},
+        "variants":{"compact":{"icon":{"style":{"width":56}}}}}},
+       "root":{"id":"koa","type":"instance","component":"card","variant":"compact",
+       "overrides":{"icon":{"style":{"width":48}}}}}
+      JSON
+    trace = Designer::StyleTrace.new
+    doc = Designer::Document.from_json(json, size_class: "phone", style_trace: trace)
+    doc.root.children.first.style.width.should eq(40)
+    trace.entries.map { |entry| {entry.id, entry.kind, entry.name} }.should eq([
+      {"koa/icon", "variant", "compact"}, {"koa/icon", "override", "icon"},
+      {"koa/icon", "class", "tile"}, {"koa/icon", "size", "phone"},
+    ])
+    trace.entries.all? { |entry| entry.duration >= Time::Span.zero }.should be_true
+    plain = Designer::Document.from_json(json, size_class: "phone")
+    plain.root.children.first.style.width.should eq(doc.root.children.first.style.width)
+    # A raw override may contain a stale ID. An instance still owns its namespace.
+    stale = JSON.parse(json)
+    stale["root"]["overrides"]["icon"].as_h["id"] = JSON::Any.new("old")
+    Designer::Document.from_any(stale).root.children.first.id.should eq("koa/icon")
+  end
+
   it "scopes instances, merges variants and overrides, replaces slots and applies size classes" do
     source = JSON.parse(<<-JSON)
       {

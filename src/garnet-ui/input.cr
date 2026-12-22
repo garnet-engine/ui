@@ -587,6 +587,9 @@ module Garnet::UI
           end
         end
         @frame = frame
+        # A screen can be replaced while a drag is held. The destination
+        # may survive in a sibling panel after the source has gone away.
+        finish_drag(false) if (drag = @drag) && !frame.attached?(drag.source)
         @focused = updated_region(frame, @focused)
         @pressed = updated_region(frame, @pressed)
         @captures.each { |button, region| @captures[button] = updated_region(frame, region) || region }
@@ -742,8 +745,8 @@ module Garnet::UI
       process do
         prune
         @drag_origin = nil
-        if @drag
-          finish_drag(true)
+        if drag = @drag
+          finish_drag(!!@frame.try(&.attached?(drag.source)))
           next
         end
         pressed = @pressed
@@ -1025,6 +1028,7 @@ module Garnet::UI
         if (target = @focused) && (host = target.entity[TextInputHost]?) && host.handler.handle_escape
           handled = true
         elsif dismiss = @frame.try(&.dismissible).try { |region| region.entity[Dismissible]? }
+          cancel_pressed
           @deferred << -> { dismiss.dismiss }
           handled = true
         elsif @drag || @pressed || !@captures.empty?

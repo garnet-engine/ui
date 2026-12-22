@@ -458,16 +458,16 @@ module Garnet::UI
       def initialize(@root : NodeSpec, @theme_path : String? = nil, @model_name : String? = nil)
       end
 
-      def self.from_json(json : String, *, size_class : String? = nil) : self
-        from_any(JSON.parse(json), size_class: size_class)
+      def self.from_json(json : String, *, size_class : String? = nil, style_trace : StyleTrace? = nil) : self
+        from_any(JSON.parse(json), size_class: size_class, style_trace: style_trace)
       end
 
-      def self.from_any(any : JSON::Any, *, size_class : String? = nil) : self
+      def self.from_any(any : JSON::Any, *, size_class : String? = nil, style_trace : StyleTrace? = nil) : self
         h = any.as_h? || raise ArgumentError.new("UI document must be a JSON object")
         schema = h["schema"]?.try(&.as_s?)
         raise ArgumentError.new("Expected schema #{SCHEMA}") unless schema == SCHEMA
         root_any = h["root"]? || raise ArgumentError.new("UI document missing 'root'")
-        new(NodeSpec.from_any(Templates.new(any, size_class).resolve(root_any)), h["theme"]?.try(&.as_s?), h["model"]?.try(&.as_s))
+        new(NodeSpec.from_any(Templates.new(any, size_class, style_trace).resolve(root_any)), h["theme"]?.try(&.as_s?), h["model"]?.try(&.as_s))
       end
 
       # Instantiates the declarative tree into live `Garnet::Entity` widgets
