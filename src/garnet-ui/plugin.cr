@@ -41,6 +41,10 @@ module Garnet::UI
   class Plugin
     include Garnet::Plugin
 
+    # Capture unhandled presses, text, scroll and pad controls for a
+    # full-screen menu. Pointer positions and paired releases stay live.
+    property? exclusive_input = false
+
     # The UI root.
     getter root : Root
     # The input router.
@@ -92,8 +96,15 @@ module Garnet::UI
       world.resource(Scene::RenderQueue) { Scene::RenderQueue.new }
       # Let `Scene::Components::ViewportAnchor` follow nodes carrying `Bounds`.
       Scene.screen_rects(world).register(Bounds) { |bounds| bounds.rect.try { |rect| {rect.x, rect.y, rect.width, rect.height} } }
-      @interceptors << devices.intercept { |event| claim(event, devices) }
-      @interceptors << devices.intercept_gamepads { |_, pad| @router.route_gamepad(pad, directions: !@navigation.none?) }
+      @interceptors << devices.intercept do |event|
+        exclusive = exclusive_input?
+        claim(event, devices) || exclusive || exclusive_input?
+      end
+      @interceptors << devices.intercept_gamepads do |_, pad|
+        exclusive = exclusive_input?
+        @router.route_gamepad(pad, directions: !@navigation.none?)
+        pad.claim_all if exclusive || exclusive_input?
+      end
       world.schedule.add(:prepare_render, name: "ui.layout") do |w, seconds|
         screen = w.resource(Scene::Screen)
         next unless screen.visible?

@@ -217,3 +217,74 @@ describe "Numeric UI and layout arguments" do
     style.with_grow(2).grow.should eq(2_f32)
   end
 end
+
+describe "Exclusive screen input" do
+  it "keeps gameplay quiet across Pause, Settings and Confirm and restores each invoking control" do
+    world = Garnet::World.new
+    input = world.add_plugin(I::Plugin.new(tick_mode: :frame))
+    devices = input.devices
+    input.map.button(:answer, [I::Key::E.control])
+    world.add_resource(Garnet::Scene::Screen.new(400, 300, 1.25))
+    font = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))
+    family = Garnet::Text::FontFamily.new([font.as(Garnet::Text::Font)])
+    saves = 0
+    ctx = U::Declarative::MountContext.new(family, on_action: ->(action : String) { saves += 1 if action == "Save"; nil })
+    doc = U::Declarative::Document.from_json({schema: U::Declarative::SCHEMA, root: {id: "pages", type: "stack", children: [
+      {id: "pause", type: "column", children: [{id: "settings_button", type: "button", text: "Settings", navigate: "settings"}]},
+      {id: "settings", type: "column", children: [{id: "review", type: "button", text: "Review", navigate: "confirm"}]},
+      {id: "confirm", type: "column", modal: true, style: {width: 160, height: 100}, children: [
+        {id: "save", type: "button", text: "Save", action: "Save", navigate: "back"},
+      ]},
+    ]}}.to_json)
+    node, _ = doc.instantiate(ctx)
+    stack = node[U::Declarative::Navigation].stack
+    ui = world.add_plugin(U::Plugin.new(node))
+    ui.exclusive_input = true
+    neutral = I::GamepadSample::NEUTRAL
+    devices.poll_gamepads({0 => neutral})
+    2.times { world.frame(0_f32) }
+    tap = ->(button : I::GamepadButton) {
+      devices.poll_gamepads({0 => I::GamepadSample.new(1_u16 << button.value, neutral.axes)})
+      world.frame(0_f32)
+      devices.poll_gamepads({0 => neutral})
+      world.frame(0_f32)
+    }
+    tap.call(I::GamepadButton::A)
+    stack.current.should eq("settings")
+    tap.call(I::GamepadButton::A)
+    stack.current.should eq("confirm")
+    devices.key(:e, :press)
+    devices.mouse_move(399, 299)
+    devices.mouse_button(:right, :press)
+    devices.text("X")
+    tap.call(I::GamepadButton::B)
+    stack.current.should eq("settings")
+    ui.router.focused_id.should eq("review")
+    saves.should eq(0)
+    devices.keyboard.held?(I::Key::E).should be_false
+    devices.mouse.held?(I::MouseButton::Right).should be_false
+    tap.call(I::GamepadButton::A)
+    tap.call(I::GamepadButton::A)
+    saves.should eq(1)
+    devices.key(:escape, :press)
+    devices.text("X")
+    held = I::GamepadSample.new(1_u16 << I::GamepadButton::X.value, neutral.axes)
+    devices.poll_gamepads({0 => held})
+    world.frame(0_f32)
+    stack.current.should eq("pause")
+    devices.text.should be_empty
+    ui.exclusive_input = false
+    devices.poll_gamepads({0 => held})
+    devices.key(:e, :repeat)
+    world.frame(0_f32)
+    ui.router.focused_id.should eq("settings_button")
+    devices.gamepads[0].held?(:x).should be_false
+    world.resource(I::Actions).held?(:answer).should be_false
+    devices.key(:e, :release)
+    devices.key(:e, :press)
+    world.frame(0_f32)
+    world.resource(I::Actions).pressed?(:answer).should be_true
+  ensure
+    world.try(&.close)
+  end
+end

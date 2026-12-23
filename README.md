@@ -807,6 +807,14 @@ menu-only screens, and `navigation: :none` when the game steers with the arrow
 keys or D-pad and only needs clickable buttons (Tab and the pointer still move
 focus). Tab is only claimed when there is something to focus.
 
+For a full-screen menu set `plugin.exclusive_input = true` on entry and
+clear it after replacing the menu tree. The router still receives events,
+but unused key presses, text, scroll, new touches and mouse presses are
+claimed. Controller buttons, sticks and triggers must return to rest
+independently before gameplay sees them again. Pointer motion and releases
+for earlier gameplay presses remain available. Pause gameplay systems
+separately when the simulation should stop.
+
 For diagnostics, call `router.directional_focus_map` after presenting a frame.
 `entry` is the current visible focus or the first eligible control. Each
 `routes[entity]` maps D-pad directions to visible destination entities in the
