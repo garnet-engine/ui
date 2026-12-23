@@ -145,3 +145,46 @@ describe Garnet::UI::WorldUI3D do
     end
   end
 end
+
+describe "World UI under camera motion" do
+  it "tracks the live projection through a dolly, cancels a stationary press and recovers after occlusion" do
+    with_sign do |_, sign, view, draws, events, scene, root, camera|
+      camera << PS::Camera3D.perspective(1.0)
+      input = Panel::PointerRouter.new
+      project = ->(x : Int32, z : Int32) {
+        camera << PS::Transform3D.new(x, 1, z)
+        draws.clear
+        frame = scene.extract_3d(root, camera, view.target) { |owner, draw| draws << {owner, draw} }
+        PG::ViewportProjection.new(PM::Rect.new(40.25_f32, 10.5_f32, 400.5_f32, 300.375_f32), frame)
+      }
+      port = PM::Vec3.new(0, 1, 0)
+      first = project.call(0, 6)
+      point = first.project(port) || fail("port outside camera")
+      input.down(first, draws, *point).try(&.owner).should be(sign)
+      last = first
+      1.upto(8) do |step|
+        last = project.call(step % 3, 6 + step)
+        cursor = last.project(port) || fail("lost sign")
+        hit = input.move(last, draws, *cursor) || fail("missed moving sign")
+        hit.hit.local_x.should be_close(60, 0.02)
+        hit.hit.local_y.should be_close(60, 0.02)
+      end
+      input.up(last, draws, *(last.project(port) || fail("lost port")))
+      events.should eq(["port"])
+      first = project.call(0, 6)
+      input.down(first, draws, *point)
+      last = project.call(2, 6)
+      input.up(last, draws, *point)
+      events.should eq(["port"])
+      input.down(last, draws, *point)
+      draws << {Garnet::Entity.new, PG::Draw3D.new(PG::Mesh3D::UNIT_BOX, PM::Mat4.identity.translate(2, 1, 2))}
+      input.move(last, draws, *point).should be_nil
+      last = project.call(2, 9)
+      input.up(last, draws, *point)
+      events.should eq(["port"])
+      input.down(last, draws, *point)
+      input.up(last, draws, *point)
+      events.should eq(%w[port map])
+    end
+  end
+end
