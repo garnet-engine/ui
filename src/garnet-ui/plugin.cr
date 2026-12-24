@@ -167,7 +167,11 @@ module Garnet::UI
       in Input::TextEvent
         return false unless @router.editing_text?
         begin
-          @router.text_input(event.text)
+          if event.preedit
+            @router.text_preedit(event.text.empty? ? nil : event.text)
+          else
+            @router.text_input(event.text)
+          end
         rescue TextInputError
           # The field's limit can reject an insertion.
         end

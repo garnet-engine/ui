@@ -24,6 +24,9 @@ grapheme-safe navigation and scrolling. Attach `SubmitOnEnter.new { send_draft }
 to a text field widget to submit on Enter after input dispatch. Shift+Enter
 still inserts a newline in a multiline field. Pasting text and accepting an
 IME composition never trigger submission.
+The UI plugin routes `Devices#text_preedit` to the focused field. Each
+preview replaces the last one. Cancellation restores the selection and
+the field value changes only on commit.
 
 Use `Widgets.virtual_list(row_heights, height)`
 to recycle visible rows with precomputed variable heights. Fixed heights

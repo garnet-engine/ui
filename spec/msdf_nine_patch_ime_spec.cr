@@ -1,5 +1,6 @@
 require "spec"
 require "../src/garnet-ui"
+require "../src/garnet-ui/plugin"
 require "garnet-text-harfbuzz"
 require "harfbuzz/testing"
 
@@ -111,4 +112,32 @@ describe "UI MSDF text, NinePatch BoxStyle, and IME caret rect" do
     router.text_input_rect.should be_nil
     ui.close
   end
+end
+
+it "routes device composition to the focused field without prematurely editing it" do
+  world = Garnet::World.new
+  input = world.add_plugin(Garnet::Input::Plugin.new(tick_mode: :frame))
+  field = Garnet::UI::TextField.new("port", msdf_test_family)
+  node = Garnet::UI::Widgets.text_field(field)
+  world.add_resource(Garnet::Scene::Screen.new(400, 300, 2))
+  ui = world.add_plugin(Garnet::UI::Plugin.new(node))
+  world.frame(0_f32)
+  ui.router.focus_entity(node).should be_true
+  field.buffer.select(0, 4)
+  input.devices.text_preedit("に")
+  input.devices.text_preedit("にほん")
+  world.frame(0_f32)
+  field.buffer.display.should eq("にほん")
+  field.buffer.text.should eq("port")
+  input.devices.text_preedit("")
+  world.frame(0_f32)
+  field.buffer.selection.should eq(0...4)
+  input.devices.text_preedit("にほん")
+  input.devices.text("日本")
+  world.frame(0_f32)
+  field.buffer.text.should eq("日本")
+  field.buffer.composition.should be_nil
+  input.devices.text.should be_empty
+ensure
+  world.try &.close
 end
