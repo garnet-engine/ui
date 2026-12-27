@@ -282,6 +282,35 @@ describe "UI containers" do
   end
 end
 
+it "tracks live dock edits and recognizes the same layout after restoring a snapshot" do
+  family = dock_test_font
+  dock = ContainerUI::DockLayout.new([:scene, :library, :tools].map do |id|
+    ContainerUI::DockPanel.new(id, ContainerUI::Label.new(id.to_s, family), ContainerUI::Widgets.panel)
+  end, collapsible_panels: [:tools])
+  initial = dock.layout_signature
+  dock.select(:library).should be_true
+  dock.layout_signature.should_not eq(initial)
+  dock.select(:scene)
+  dock.layout_signature.should eq(initial)
+  dock.dock(:tools, :scene, :right).should be_true
+  split = dock.layout_signature
+  split.should_not eq(initial)
+  dock.collapse(:tools, true).should be_true
+  dock.layout_signature.should_not eq(split)
+  dock.collapse(:tools, false)
+  dock.layout_signature.should eq(split)
+  driver = ContainerUI::TestDriver.new(dock.entity, 480_f32, 280_f32)
+  driver.frame.find(role: :separator).first[ContainerUI::SplitDivider].set(0.65_f32)
+  resized = dock.layout_signature
+  resized.should_not eq(split)
+  saved = dock.snapshot
+  dock.restore(saved)
+  driver.refresh
+  dock.layout_signature.should eq(resized)
+ensure
+  driver.try &.close
+end
+
 it "docks a captured tab across groups and preserves its live content" do
   root = ContainerUI::Widgets.panel
   family = dock_test_font

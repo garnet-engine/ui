@@ -744,6 +744,9 @@ open, close or resize. `DockLayout` groups
 panels into draggable tabs, keeps content mounted across moves, and exposes
 a layout snapshot for game or tool code to store and restore. Each panel
 can set drag, drop, stacking, and per-axis resize policies.
+Compare `DockLayout#layout_signature` between frames to detect changes to
+groups, active tabs, collapsed panels and split sizes. Store the snapshot
+for restoration. The signature is only for comparisons in the same process.
 
 Use `CursorHint` to supply hover and drag cursors. Window hosts can read
 `router.cursor`, and `GLFWInput#present` applies the hint automatically.
