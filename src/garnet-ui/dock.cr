@@ -211,9 +211,7 @@ module Garnet::UI
     # Cheap fingerprint of the live dock tree (panel grouping, active tabs,
     # collapsed flags, and live split ratios/extents) for auto-save detection.
     def layout_signature : UInt64
-      hasher = Crystal::Hasher.new
-      hash_node(@layout, hasher)
-      hasher.result
+      hash_node(@layout, Crystal::Hasher.new).result
     end
 
     def restore(state : DockState) : Nil
