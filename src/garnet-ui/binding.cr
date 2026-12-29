@@ -8,8 +8,8 @@ module Garnet::UI
   #
   # To bind to something else (for example a property of a
   # `Garnet::SceneData::AssetDocument` in another World, whose document
-  # revision says when it changed), subclass `Target(T)`.
-  abstract class Target(T)
+  # revision says when it changed), include `Target(T)`.
+  module Target(T)
     # Changes whenever `#read` may return something else; nil when unknown.
     abstract def revision : UInt64?
 
@@ -35,7 +35,8 @@ module Garnet::UI
   #
   # Build it with `UI.field`, which generates type-safe accessors from a
   # field name, or pass the procs yourself.
-  class FieldTarget(C, T) < Target(T)
+  class FieldTarget(C, T)
+    include Target(T)
     getter entity : Entity
 
     def initialize(@entity : Entity, @get : Proc(C, T), @set : Proc(C, T, C)? = nil)
@@ -63,7 +64,9 @@ module Garnet::UI
   # A value computed by a closure: one-way. With *revision*, the closure
   # runs only when that number changes (a document's revision, say);
   # without it, it runs on every sync and the binding compares results.
-  class ComputedTarget(T) < Target(T)
+  class ComputedTarget(T)
+    include Target(T)
+
     def initialize(@revision : Proc(UInt64)? = nil, &@compute : -> T)
     end
 
@@ -78,7 +81,9 @@ module Garnet::UI
 
   # A target made of procs, for state that lives outside components (a
   # resource, a document): *revision*, *read* and an optional *write*.
-  class ProcTarget(T) < Target(T)
+  class ProcTarget(T)
+    include Target(T)
+
     def initialize(*, @revision : Proc(UInt64?), @read : Proc(T), @write : Proc(T, Nil)? = nil)
     end
 

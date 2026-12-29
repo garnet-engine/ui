@@ -22,7 +22,8 @@ end
 private record BindItem, id : Int32, name : String
 
 # A read-only target that counts how often it is read.
-private class CountingTarget < BindUI::Target(Bool)
+private class CountingTarget
+  include BindUI::Target(Bool)
   getter reads = 0
   property? value = true
   property revision : UInt64? = 1_u64
