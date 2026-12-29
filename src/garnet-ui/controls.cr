@@ -157,8 +157,9 @@ module Garnet::UI
         state.on(kind) do |event|
           point = event.local_position
           if state.pressed? && point && event.target_width > 0
-            fraction = control.fraction_at(node[Box], event.target_width, point[0]) || next
-            event.defer { control.set_fraction(node, fraction) }
+            live = node[RangeControl]? || control
+            fraction = live.fraction_at(node[Box], event.target_width, point[0]) || next
+            event.defer { live.set_fraction(node, fraction) }
           end
         end
       end
