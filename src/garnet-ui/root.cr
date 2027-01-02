@@ -588,23 +588,28 @@ module Garnet::UI
         trace.try(&.synced(entity, sync_start, timings)) if sync_start
         {my_min_w, my_min_h}
       end
-      sync_node.call(entity, 0, true, true, true, writing_direction)
-      unless @grid_viewports.empty?
-        measure_start = Time.instant if trace
-        measured = @layout_tree.calculate_view(entity, width, height, pixel_scale: pixel_scale, writing_direction: writing_direction)
-        trace.try(&.solved(measure_start)) if measure_start
-        @grid_viewports.each do |grid|
-          list = grid.list
-          list[LiveRows].update(list, list[Scroll].position, measured[list])
-          children = @grid_children[list] ||= [] of Entity
-          children.clear
-          list.children.each do |child|
-            next if child.dead?
-            sync_node.call(child, grid.depth + 1, true, grid.displayed, grid.shown, grid.direction)
-            children << child
+      begin
+        sync_node.call(entity, 0, true, true, true, writing_direction)
+        unless @grid_viewports.empty?
+          measure_start = Time.instant if trace
+          measured = @layout_tree.calculate_view(entity, width, height, pixel_scale: pixel_scale, writing_direction: writing_direction)
+          trace.try(&.solved(measure_start)) if measure_start
+          @grid_viewports.each do |grid|
+            list = grid.list
+            list[LiveRows].update(list, list[Scroll].position, measured[list])
+            children = @grid_children[list] ||= [] of Entity
+            children.clear
+            list.children.each do |child|
+              next if child.dead?
+              sync_node.call(child, grid.depth + 1, true, grid.displayed, grid.shown, grid.direction)
+              children << child
+            end
+            @layout_tree.sync(list, grid.layout, children)
           end
-          @layout_tree.sync(list, grid.layout, children)
         end
+      ensure
+        @child_scratch.each(&.clear)
+        @grid_viewports.clear
       end
       @grid_children.reject! { |list, _| !active.includes?(list) } unless @grid_children.empty?
       @layout_tree.prune(active)
@@ -933,6 +938,8 @@ module Garnet::UI
       @clips.reject! { |entity, _| !active.includes?(entity) }
       @clip_keys.reject! { |entity, _| !active.includes?(entity) }
       @pictures.reject! { |entity, _| !active.includes?(entity) }
+      active.clear
+      @path_stack.clear
       if top = modal
         allowed = entries.select { |region| region.raw_path.includes?(top) }.map(&.entity).to_set
         accessibility.select! { |entry| allowed.includes?(entry.entity) }
